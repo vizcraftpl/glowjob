@@ -1,0 +1,24 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Models and builds: large, rebuilt by the export / compile scripts, hosted at huggingface.co/vizcraft/glowjob-models
+models/
+dist/
+
+# Third-party binaries (Real-ESRGAN ncnn Vulkan): download separately into tools/realesrgan
+tools/
+
+# Personal photos and results
+Photos/
+ph/
+output/
+*.jpg
+*.jpeg
+*.heic
+
+# Leftovers
+*.bak
+*.log
