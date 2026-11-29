@@ -63,7 +63,8 @@ def has_npu() -> bool:
     try:
         from glow_engine import qnn_devices
         return "npu" in qnn_devices()
-    except Exception:
+    except Exception as e:
+        print(f"[models] NPU check failed: {e}")
         return False
 
 
@@ -158,6 +159,7 @@ class Download:
                 text = r.read().decode("utf-8")
             files = parse(text)
             self.set = set_for(files, chip(), has_npu())
+            print(f"[models] processor: {cpu_name()!r} -> chip {chip()}, NPU {has_npu()} -> set {self.set}")
             need = needed(files, self.set)
             MODELS_DIR.mkdir(parents=True, exist_ok=True)
             # the set this PC doesn't use (an earlier install, or a different processor)

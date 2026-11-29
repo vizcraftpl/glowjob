@@ -1739,7 +1739,23 @@ class Tooltip:
             self.tip = None
 
 
+def _log_to_file():
+    """The installed app has no console: its messages go to %LOCALAPPDATA%\GlowJob\glowjob.log (last run)."""
+    import glowpaths
+    if not glowpaths.FROZEN:
+        return
+    try:
+        glowpaths.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        f = open(glowpaths.DATA_DIR / "glowjob.log", "w", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = f
+        import onboarding
+        print(f"GlowJob {onboarding.version()} - {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    except Exception:
+        pass
+
+
 def main():
+    _log_to_file()
     enable_dpi_awareness()
     try:   # own taskbar group, so Windows shows the GlowJob icon instead of Python's
         import ctypes
