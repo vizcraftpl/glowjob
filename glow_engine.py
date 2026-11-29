@@ -18,6 +18,12 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
+# official Windows builds of ONNX Runtime log usage events through Windows' diagnostics (ETW) by default: off
+try:
+    ort.disable_telemetry_events()
+except Exception:
+    pass
+
 BASE_DIR = Path(__file__).resolve().parent
 MODELS_DIR = BASE_DIR / "models"
 ICLIGHT_PATH = MODELS_DIR / "iclight_sd15_fc.safetensors"   # tooling only (sd_torch.py)

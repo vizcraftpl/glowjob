@@ -19,6 +19,11 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image, ImageFilter, ImageOps
 
+try:   # no ONNX Runtime usage telemetry (Windows builds log it through ETW by default)
+    ort.disable_telemetry_events()
+except Exception:
+    pass
+
 import compositing
 import glow_engine as ge
 
