@@ -22,3 +22,6 @@ output/
 # Leftovers
 *.bak
 *.log
+
+# PyInstaller / installer build output
+build/

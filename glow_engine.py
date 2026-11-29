@@ -24,8 +24,7 @@ try:
 except Exception:
     pass
 
-BASE_DIR = Path(__file__).resolve().parent
-MODELS_DIR = BASE_DIR / "models"
+from glowpaths import APP_DIR as BASE_DIR, MODELS_DIR   # noqa: E402  (models: repo or user profile)
 ICLIGHT_PATH = MODELS_DIR / "iclight_sd15_fc.safetensors"   # tooling only (sd_torch.py)
 PORTABLE_DIR = MODELS_DIR / "portable"
 UNET_NPU_DIR = MODELS_DIR / "unet_npu"

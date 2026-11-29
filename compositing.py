@@ -154,7 +154,7 @@ def composite_clean(subject: Image.Image, original: Image.Image, background: Ima
 
 # --------------------------------------------------------------------------- depth-based virtual light
 _depth_session = None
-DEPTH_MODEL = __import__("pathlib").Path(__file__).resolve().parent / "models" / "depth" / "onnx" / "model.onnx"
+DEPTH_MODEL = __import__("glowpaths").MODELS_DIR / "depth" / "onnx" / "model.onnx"
 
 LIGHT_VECTORS = {  # (x right, y down, z towards camera) before normalising
     "left": (-1, 0, 0.55), "right": (1, 0, 0.55), "top": (0, -1, 0.55), "bottom": (0, 1, 0.55),

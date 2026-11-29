@@ -14,13 +14,24 @@ This repository holds:
 How to use the PC app: **[User guide](docs/USER_GUIDE.md)**. The phone app has its own
 [README](https://github.com/vizcraftpl/glowjob-android) and [guide](https://github.com/vizcraftpl/glowjob-android/blob/main/docs/USER_GUIDE.md).
 
+## Install (Windows)
+
+1. Download **GlowJob-Setup-….exe** from the [latest release](https://github.com/vizcraftpl/glowjob/releases/latest)
+   and run it. Windows may say it protected your PC (the installer isn't code-signed yet): click **More info** ›
+   **Run anyway**. No administrator rights are needed.
+2. Start GlowJob from the Start menu or the desktop, agree to the AI models' use terms, and let it download its AI
+   models once (2–3 GB; a broken connection continues where it stopped).
+
+The installer is for **Windows 11 on Snapdragon X** (ARM64). Snapdragon X Elite PCs run the AI backgrounds on the
+NPU; other Snapdragon X PCs use the CPU and can request NPU support from the app. Uninstall from Windows Settings ›
+Apps (it offers to remove the downloaded models too).
+
 ## Status
 
-The PC app runs on **Windows on Snapdragon X Elite** (NPU for the AI backgrounds, GPU for upscaling). Other
-machines can run the portable CPU models. Linux support, automatic GPU backends, a ready-made installer and a
-model download for the PC are planned. Today the PC models are built locally with the scripts below.
+Windows on Snapdragon X is supported (NPU for the AI backgrounds, GPU for upscaling). Linux, Intel/AMD PCs and
+automatic GPU backends are planned.
 
-## Run the PC app
+## Run from source
 
 Requirements: Windows 11 on ARM64 (Snapdragon X), Python 3.12 (ARM64).
 
@@ -35,6 +46,24 @@ Command line: `.venv\Scripts\python edit_photo.py -i photo.jpg -o out.jpg -m rel
 
 On first start GlowJob shows the use restrictions of the AI background models (CreativeML OpenRAIL-M) and asks
 you to agree. **Licences** in the top bar lists every licence.
+
+From source the app uses the models in `models/` (below). The installed app keeps its models in
+`%LOCALAPPDATA%\GlowJob\models` and downloads them from
+[huggingface.co/vizcraft/glowjob-models](https://huggingface.co/vizcraft/glowjob-models) (`pc/` folder;
+`model_download.py`, pinned to one upload in `MANIFEST_URL`). Set `GLOWJOB_MODELS` (folder) or
+`GLOWJOB_MODELS_URL` (manifest address) to try the download from source.
+
+## Build the installer
+
+```
+.\build_pc.ps1              # dist\GlowJob-Setup-<version>.exe  (version 1.3.<commit count>)
+.\build_pc.ps1 -Release     # also publish it as a GitHub release
+```
+
+PyInstaller freezes the app (no Python needed on the user's PC), Inno Setup wraps it into a per-user installer.
+Needs `pip install pyinstaller` in the venv and Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
+The PC model folder for hosting is built by `make_pc_models.py` → `dist/GlowJob-pc-models`, uploaded with
+`hf upload vizcraft/glowjob-models dist/GlowJob-pc-models pc`.
 
 ## Models
 

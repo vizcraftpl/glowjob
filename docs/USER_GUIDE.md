@@ -1,18 +1,28 @@
 # GlowJob user guide (PC)
 
-Start GlowJob with `.venv\Scripts\python gui.py` (see the [README](../README.md) for setup). On first start, read
-the AI models' use restrictions and click **I agree**; **Licences** in the top bar shows every licence later.
+## Install and first start
+
+1. Download **GlowJob-Setup-….exe** from the [latest release](https://github.com/vizcraftpl/glowjob/releases/latest)
+   and run it. If Windows says it protected your PC, click **More info** › **Run anyway** (the installer isn't
+   code-signed yet). Click through the setup; no administrator rights are needed.
+2. Start **GlowJob** from the Start menu or the desktop.
+3. **Before you start:** read the AI models' use restrictions and click **I agree** (**Licences** in the top bar
+   shows every licence later).
+4. **Getting GlowJob ready:** GlowJob downloads its AI models once (2–3 GB). **Continue later** stops it; the next
+   start continues where it stopped.
+5. On a Snapdragon X PC that GlowJob has no NPU programs for, it asks once whether you want to request them on
+   GitHub (a pre-filled request with your processor, Windows version and RAM; you send it yourself).
 
 The window has three columns: **files** on the left, **settings** in the middle, **original and result** on the
 right.
 
 ## 1. Pick photos
 
-- The folder field at the top left shows a folder's images; **↑** goes up a level, **…** picks another folder,
-  double-click a folder to open it. **+ Files** adds single images from anywhere.
+- The folder field at the top left shows a folder's images (your Pictures folder at first); **↑** goes up a level,
+  **…** picks another folder, double-click a folder to open it. **+ Files** adds single images from anywhere.
 - Click an image to see it under **Original**; **←** / **→** browse. Select several (Ctrl/Shift-click, or
-  **All**) to process them in one go.
-- **Output folder** (bottom left) is where results are saved; **Open** opens it.
+  **All**) to process them in one go. The first time, GlowJob reminds you that your photos stay on your PC.
+- **Output folder** (bottom left) is where results are saved (Pictures\GlowJob at first); **Open** opens it.
 
 ## 2. Choose a mode
 
@@ -39,8 +49,10 @@ Each mode shows whether its models are loaded; **Load** loads them ahead of time
 
 ## 4. Background scene (new-background modes)
 
-- Describe the place, or click **🖼 Use my picture…** to put the subject in front of your own picture (the light
-  is then matched to it); **✕** removes it.
+- Pick a **place tile** (Rooftop, City street, Beach, …), or type your own place under the tiles. **Auto** lets
+  the look decide.
+- Or click **🖼 Use my picture…** to put the subject in front of your own picture (the light is then matched to
+  it); **✕** removes it.
 - **Detail** – the working size of the AI scene (larger = finer and slower).
 - **Variation** – each number gives a different scene; **🎲** picks another.
 

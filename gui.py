@@ -19,9 +19,10 @@ import sv_ttk
 from PIL import Image, ImageOps, ImageTk
 
 import licences
+import onboarding
 
-BASE_DIR = Path(__file__).resolve().parent
-MODELS_DIR = BASE_DIR / "tools" / "realesrgan" / "models"
+from glowpaths import APP_DIR as BASE_DIR, DEFAULT_INPUT, DEFAULT_OUTPUT, TOOLS_DIR   # noqa: E402
+MODELS_DIR = TOOLS_DIR / "realesrgan" / "models"   # Real-ESRGAN ncnn models (shipped with the app)
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 
 DEFAULT_PROMPT = "soft warm bedroom lighting, moody cinematic photography, detailed background"
@@ -74,9 +75,15 @@ LIGHT_PHRASES = {
     "Rim light": "strong backlight, bright rim light outlining the subject",
 }
 # Scene ideas: places only - no light, weather or time-of-day words (the look tile owns the lighting).
-SCENES = ["", "bedroom", "sandy beach", "city street", "forest clearing", "modern living room", "rooftop terrace",
-          "plain grey studio backdrop", "cafe interior", "mountain lake", "park", "hotel room", "industrial loft",
-          "gym", "office", "garden"]
+# background places (the look owns the light), as tiles - the same set as the Android app. "" = Auto.
+SCENE_TILES = [("", "Auto", "#6b4d8f", "#2a1248"), ("rooftop terrace", "Rooftop", "#ffb36b", "#3b2a5c"),
+               ("city street", "City street", "#7a8cff", "#2b2340"), ("sandy beach", "Beach", "#ffd98a", "#3aa6c9"),
+               ("forest clearing", "Forest", "#7fd38a", "#1f4a2a"), ("mountain lake", "Mountain lake", "#9fd4ff", "#2f5a73"),
+               ("park", "Park", "#b8e07a", "#3d6b35"), ("garden", "Garden", "#ff9ec4", "#3d6b35"),
+               ("modern living room", "Living room", "#e8c9a8", "#5a4636"), ("bedroom", "Bedroom", "#ffb15e", "#4a2e22"),
+               ("hotel room", "Hotel room", "#d9b38c", "#3b2a22"), ("cafe interior", "Café", "#c98b5a", "#3b2418"),
+               ("industrial loft", "Loft", "#b0a49a", "#3a3330"), ("office", "Office", "#c9d3e0", "#3a4250"),
+               ("gym", "Gym", "#ff6b6b", "#2b2b33"), ("plain grey studio backdrop", "Studio grey", "#c8c8c8", "#555555")]
 LIGHT_MODES = ("relight", "relight_bg")  # modes where the look tile + light direction apply
 BG_MODES = ("new_bg", "relight_bg")
 
@@ -373,6 +380,7 @@ class App:
         self.preview_src = {"in": None, "out": None}  # PIL images currently shown
         self._photo = {}  # keep ImageTk refs alive
         self._gen_on = True
+        self._ph_active = {}   # entries currently showing their grey hint text
         self._light_on = True
         self.live = False
         self.s = max(1.0, root.winfo_fpixels("1i") / 96)  # display scale (2.0 at 200 %)
@@ -414,6 +422,10 @@ class App:
         lic = ttk.Label(head, text="Licences", style="Link.TLabel", cursor="hand2")
         lic.pack(side="right", padx=(12, 0))
         lic.bind("<Button-1>", lambda e: licences.show_licences(self.root))
+        if onboarding.npu_request_applies():
+            req = ttk.Label(head, text="Request NPU support", style="Link.TLabel", cursor="hand2")
+            req.pack(side="right", padx=(12, 0))
+            req.bind("<Button-1>", lambda e: onboarding.open_npu_request())
         for txt in ("CPU · cut-out", "GPU · upscale", "NPU · diffusion + VAE"):
             ttk.Label(head, text=txt, style="Chip.TLabel", foreground=COL_MUTED).pack(side="right", padx=(6, 0))
 
@@ -440,7 +452,7 @@ class App:
         top.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         top.columnconfigure(1, weight=1)
         ttk.Button(top, text="↑", width=3, command=self.go_up).grid(row=0, column=0, padx=(0, 6))
-        self.folder_var = tk.StringVar(value=str(BASE_DIR / "ph"))
+        self.folder_var = tk.StringVar(value=str(DEFAULT_INPUT))
         ent = ttk.Entry(top, textvariable=self.folder_var)
         ent.grid(row=0, column=1, sticky="ew")
         ent.bind("<Return>", lambda e: self.load_folder(self.folder_var.get()))
@@ -473,7 +485,7 @@ class App:
         out.grid(row=4, column=0, sticky="ew")
         out.columnconfigure(0, weight=1)
         ttk.Label(out, text="Output folder", style="Section.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 4))
-        self.out_var = tk.StringVar(value=str(BASE_DIR / "output"))
+        self.out_var = tk.StringVar(value=str(DEFAULT_OUTPUT))
         ttk.Entry(out, textvariable=self.out_var).grid(row=1, column=0, sticky="ew")
         ttk.Button(out, text="…", width=3, command=self.pick_out).grid(row=1, column=1, padx=(6, 0))
         ttk.Button(out, text="Open", command=self.open_out).grid(row=1, column=2, padx=(6, 0))
@@ -606,12 +618,26 @@ class App:
         bc.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         bc.columnconfigure(0, weight=1)
         self.bg_var = tk.StringVar(value="")
-        self.bg_cb = ttk.Combobox(bc, textvariable=self.bg_var, values=SCENES)
-        self.bg_cb.grid(row=0, column=0, sticky="ew")
+        # place tiles (like the look tiles) + your own place; a tile's place is not repeated in the text field
+        st = ttk.Frame(bc)
+        st.grid(row=0, column=0, sticky="ew")
+        self.scene_tiles = {}
+        sw, sh = int(68 * self.s), int(30 * self.s)
+        for i, (value, label, c1, c2) in enumerate(SCENE_TILES):
+            t = LookTile(st, label, c1, c2, sw, sh, command=lambda _n, v=value: self.pick_scene(v), scale=self.s)
+            t.grid(row=i // 5, column=i % 5, padx=(0, 4), pady=(0, 4))
+            Tooltip(t, "Auto: the look's own scene" if not value else f"Background: {value}")
+            self.scene_tiles[value] = t
+        self.scene_tiles[""].set_selected(True)
+        self.own_scene_var = tk.StringVar(value="")
+        self.bg_cb = ttk.Entry(bc, textvariable=self.own_scene_var)
+        self.bg_cb.grid(row=1, column=0, sticky="ew", pady=(2, 0))
+        self._placeholder(self.bg_cb, self.own_scene_var, "Or describe a place…")
+        self.own_scene_var.trace_add("write", lambda *_: self._own_scene())
         self.bg_hint = ttk.Label(bc, text="", style="Muted.TLabel", wraplength=int(370 * self.s))
-        self.bg_hint.grid(row=2, column=0, sticky="w", pady=(4, 0))
+        self.bg_hint.grid(row=3, column=0, sticky="w", pady=(4, 0))
         prow = ttk.Frame(bc)
-        prow.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        prow.grid(row=2, column=0, sticky="ew", pady=(6, 0))
         prow.columnconfigure(1, weight=1)
         self.bg_image_var = tk.StringVar(value="")
         self.pic_btn = ttk.Button(prow, text="🖼  Use my picture…", command=self.pick_bg_image)
@@ -758,6 +784,7 @@ class App:
         self.live = False
         sel = [i for i in self.selected_rows() if self.rows[i][0] == "img"]
         if sel:
+            onboarding.privacy_note(self.root)   # once, on the first photo
             self.show_preview(self.rows[sel[-1]][1])
         self.refresh_status()
 
@@ -993,7 +1020,7 @@ class App:
         if must_scale and self.scale_var.get() == "Off":
             self.scale_var.set("2×")
         self._set_state(self.upmodel_cb, ups)
-        self.bg_cb.configure(state="normal" if mode in BG_MODES else "disabled")
+        self._set_scene_enabled(mode in BG_MODES)
         self._bg_text()
         self._apply_specifics()
         sel = [i for i in self.selected_rows() if self.rows[i][0] == "img"]
@@ -1023,7 +1050,7 @@ class App:
         self._set_state(self.soft_scale, mode == "relight" or (mode == "relight_bg" and (pic or virtual)))
         for rb in (self.sl_virtual, self.sl_ai):  # only meaningful for a generated scene in Relight + new bg
             self._set_state(rb, mode == "relight_bg" and not pic and idle)
-        self.bg_cb.configure(state="normal" if mode in BG_MODES and not pic else "disabled")
+        self._set_scene_enabled(mode in BG_MODES and not pic)
         self._set_state(self.pic_btn, mode in BG_MODES and idle)
         self._set_state(self.pic_clear, mode in BG_MODES and pic and idle)
         if mode == "relight_bg" and pic:
@@ -1033,6 +1060,51 @@ class App:
     def _on_subject_light(self):
         self._apply_specifics()
         self._schedule_live()
+
+    def pick_scene(self, value: str):
+        """A place tile: it becomes the scene; the own-place field is cleared."""
+        if str(self.bg_cb.cget("state")) == "disabled":
+            return
+        self._scene_from_tile = True
+        if not self._ph_active.get(id(self.bg_cb)):
+            self.own_scene_var.set("")
+        self._scene_from_tile = False
+        self.bg_var.set(value)
+        for v, t in self.scene_tiles.items():
+            t.set_selected(v == value)
+
+    def _own_scene(self):
+        if getattr(self, "_scene_from_tile", False) or self._ph_active.get(id(self.bg_cb)):
+            return
+        text = self.own_scene_var.get().strip()
+        self.bg_var.set(text)
+        for v, t in self.scene_tiles.items():
+            t.set_selected(v == text)
+
+    def _set_scene_enabled(self, on: bool):
+        self.bg_cb.configure(state="normal" if on else "disabled")
+        for t in self.scene_tiles.values():
+            t.set_enabled(on)
+
+    def _placeholder(self, entry, var, text: str):
+        """Grey hint text in an empty entry (Tk has none)."""
+        act = self._ph_active
+
+        def show(_=None):
+            if not var.get():
+                act[id(entry)] = True
+                var.set(text)
+                entry.configure(foreground=COL_MUTED)
+
+        def hide(_=None):
+            if act.get(id(entry)):
+                act[id(entry)] = False
+                var.set("")
+                entry.configure(foreground="")
+
+        entry.bind("<FocusIn>", hide)
+        entry.bind("<FocusOut>", show)
+        show()
 
     def pick_bg_image(self):
         f = filedialog.askopenfilename(title="Background picture",
@@ -1677,18 +1749,24 @@ def main():
     root = tk.Tk()
     root.title("GlowJob")
     try:
-        root.iconbitmap(default=str(Path(__file__).with_name("glowjob.ico")))
+        root.iconbitmap(default=str(BASE_DIR / "glowjob.ico"))
     except Exception:
         pass
-    sv_ttk.TCL_THEME_FILE_PATH = Path(__file__).with_name("glow_theme") / "sv.tcl"   # GlowJob colours (make_glow_theme.py)
+    sv_ttk.TCL_THEME_FILE_PATH = BASE_DIR / "glow_theme" / "sv.tcl"   # GlowJob colours (make_glow_theme.py)
     sv_ttk.set_theme("dark")
     root.minsize(1100, 680)
     app = App(root)
     dark_title_bar(root)
     root.state("zoomed")
     root.app = app
-    # first start: the AI models' use restrictions (CreativeML OpenRAIL-M) must be accepted before use
-    root.after(200, lambda: licences.ask_terms(root) or root.destroy())
+    def startup():
+        # first start: the AI models' use restrictions (CreativeML OpenRAIL-M) must be accepted before use
+        if not licences.ask_terms(root):
+            root.destroy()
+            return
+        onboarding.download_models(root)   # installed app: this PC's AI models, once
+        onboarding.npu_request(root)       # Snapdragon PC without NPU programs: offer a GitHub request, once
+    root.after(200, startup)
     root.mainloop()
 
 

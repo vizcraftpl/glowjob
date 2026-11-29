@@ -12,7 +12,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
-BASE_DIR = Path(__file__).resolve().parent
+from glowpaths import APP_DIR as BASE_DIR   # noqa: E402  (program files: LICENSE, NOTICE, packaging/licenses)
 LIC_DIR = BASE_DIR / "packaging" / "licenses"
 TERMS_VERSION = 1   # raise when the terms change: everyone is asked again
 
@@ -34,16 +34,24 @@ def _settings() -> dict:
         return {}
 
 
-def terms_accepted() -> bool:
-    return int(_settings().get("terms_accepted", 0)) >= TERMS_VERSION
+def setting(key: str, default=None):
+    return _settings().get(key, default)
 
 
-def accept_terms():
+def set_setting(key: str, value):
     s = _settings()
-    s["terms_accepted"] = TERMS_VERSION
+    s[key] = value
     p = settings_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(s, indent=2), encoding="utf-8")
+
+
+def terms_accepted() -> bool:
+    return int(setting("terms_accepted", 0)) >= TERMS_VERSION
+
+
+def accept_terms():
+    set_setting("terms_accepted", TERMS_VERSION)
 
 
 def read(path: Path) -> str:

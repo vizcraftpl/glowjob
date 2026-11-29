@@ -27,13 +27,13 @@ except Exception:
 import compositing
 import glow_engine as ge
 
-BASE_DIR = Path(__file__).resolve().parent
+from glowpaths import APP_DIR as BASE_DIR, MODELS_DIR, TOOLS_DIR   # noqa: E402
 # BiRefNet-lite with native DeformConv (patch_birefnet_deformconv.py): same masks, ~3x faster and 1.6 GB instead
 # of ~7 GB peak RAM. Falls back to the full model if the patched one is missing.
-BIREFNET_PATH = BASE_DIR / "models" / "birefnet-general-lite-dc.onnx"
+BIREFNET_PATH = MODELS_DIR / "birefnet-general-lite-dc.onnx"
 if not BIREFNET_PATH.exists():
-    BIREFNET_PATH = BASE_DIR / "models" / "birefnet-general.onnx"
-REALESRGAN_EXE = BASE_DIR / "tools" / "realesrgan" / "realesrgan-ncnn-vulkan.exe"
+    BIREFNET_PATH = MODELS_DIR / "birefnet-general.onnx"
+REALESRGAN_EXE = TOOLS_DIR / "realesrgan" / "realesrgan-ncnn-vulkan.exe"
 
 MODES = ("relight", "new_bg", "relight_bg", "remove_bg", "remove_bg_up", "enhance")
 
@@ -242,7 +242,8 @@ def upscale_vulkan_gpu(image: Image.Image, scale: int, model_name: str) -> Image
                "-n", model_name, "-s", str(run_scale), "-f", "png", "-g", "0"]
         report("Upscaling on GPU", 0, 100, f"{scale}x {model_name}")
         proc = subprocess.Popen(cmd, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True,
-                                cwd=REALESRGAN_EXE.parent, bufsize=1)
+                                cwd=REALESRGAN_EXE.parent, bufsize=1,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))   # no console flash
         err_lines = []
         for line in proc.stderr:  # ncnn prints "12.34%" lines as it goes
             if _cancel.is_set():

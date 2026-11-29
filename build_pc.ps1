@@ -1,0 +1,71 @@
+# Builds the GlowJob Windows installer: dist\GlowJob-Setup-<version>.exe
+#   1. PyInstaller freezes gui.py with ONNX Runtime + QNN into dist\GlowJob (no Python needed on the user's PC)
+#   2. Inno Setup wraps it into a one-click, per-user installer (Start menu, desktop shortcut, uninstaller)
+# The AI models are not inside: the app downloads them on first start (model_download.py).
+# Version: 1.3.<commit count of this repository>.
+#
+# Usage:  .\build_pc.ps1              build
+#         .\build_pc.ps1 -Release     build + publish as a GitHub release of vizcraftpl/glowjob
+# Needs:  .venv with the app's packages + pyinstaller; Inno Setup 6 (winget install JRSoftware.InnoSetup)
+param([switch]$Release)
+$ErrorActionPreference = "Stop"
+$root = $PSScriptRoot
+Set-Location $root
+
+$count = [int](git rev-list --count HEAD).Trim()
+$version = "1.3.$count"
+$dirty = [bool](git status --porcelain --untracked-files=no)
+Write-Host "GlowJob for Windows $version$(if ($dirty) { ' (uncommitted changes)' })" -ForegroundColor Cyan
+
+$build = Join-Path $root "build\pc"
+New-Item -ItemType Directory -Force $build | Out-Null
+Set-Content (Join-Path $build "version.txt") $version -Encoding ascii -NoNewline
+
+# Real-ESRGAN ncnn Vulkan: the program, its runtime and models only (no demo files)
+$esr = Join-Path $build "realesrgan"
+if (Test-Path $esr) { Remove-Item $esr -Recurse -Force }
+New-Item -ItemType Directory -Force "$esr\models" | Out-Null
+Copy-Item tools\realesrgan\realesrgan-ncnn-vulkan.exe, tools\realesrgan\vcomp140.dll $esr
+Copy-Item tools\realesrgan\models\* "$esr\models"
+
+$py = Join-Path $root ".venv\Scripts\python.exe"
+$sep = ";"
+$data = @(
+    "glow_theme${sep}glow_theme", "glowjob.ico${sep}.", "LICENSE${sep}.", "NOTICE${sep}.",
+    "packaging\licenses${sep}packaging\licenses", "$build\version.txt${sep}.", "$esr${sep}tools\realesrgan"
+)
+$pyArgs = @("-m", "PyInstaller", "gui.py", "--name", "GlowJob", "--noconfirm", "--clean", "--windowed",
+          "--icon", (Join-Path $root "glowjob.ico"), "--distpath", "dist\pc", "--workpath", "build\pyinstaller", "--specpath", "build",
+          "--collect-all", "onnxruntime", "--collect-all", "onnxruntime_qnn", "--collect-data", "sv_ttk",
+          "--exclude-module", "torch", "--exclude-module", "diffusers", "--exclude-module", "transformers",
+          "--exclude-module", "safetensors", "--exclude-module", "onnx", "--exclude-module", "matplotlib",
+          "--exclude-module", "pytest")
+foreach ($d in $data) {
+    $src, $dst = $d.Split($sep)
+    if (-not [IO.Path]::IsPathRooted($src)) { $src = Join-Path $root $src }
+    $pyArgs += @("--add-data", "$src$sep$dst")
+}
+$p = Start-Process $py -ArgumentList $pyArgs -NoNewWindow -PassThru -Wait
+if ($p.ExitCode -ne 0) { throw "PyInstaller failed" }
+Write-Host ("app: {0:N0} MB" -f ((Get-ChildItem dist\pc\GlowJob -Recurse -File | Measure-Object Length -Sum).Sum / 1MB))
+
+$iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) { throw "Inno Setup 6 not found (winget install JRSoftware.InnoSetup)" }
+& $iscc /Q "/DVersion=$version" "/DSrc=$root\dist\pc\GlowJob" packaging\pc\GlowJob.iss
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+$setup = Join-Path $root "dist\GlowJob-Setup-$version.exe"
+Write-Host ("installer: {0} ({1:N0} MB)" -f $setup, ((Get-Item $setup).Length / 1MB)) -ForegroundColor Green
+
+if ($Release) {
+    if ($dirty) { throw "commit first: the release must match a commit" }
+    git push -q origin main
+    $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
+    if (-not $gh) { $gh = "C:\Program Files\GitHub CLI\gh.exe" }
+    $notes = "**Install:** download GlowJob-Setup-$version.exe below and run it. Windows may warn that the app is " +
+        "from an unknown publisher (it isn't code-signed yet): click **More info** > **Run anyway**. On first start " +
+        "GlowJob downloads its AI models (2-3 GB) once.`n`nFor Windows 11 on Snapdragon X (ARM64). See the " +
+        "[user guide](https://github.com/vizcraftpl/glowjob/blob/main/docs/USER_GUIDE.md)."
+    & $gh release create "v$version" $setup --target (git rev-parse HEAD).Trim() --title "GlowJob for Windows $version" --notes $notes --latest
+    if ($LASTEXITCODE -ne 0) { throw "release failed" }
+}

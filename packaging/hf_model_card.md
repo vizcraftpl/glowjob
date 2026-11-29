@@ -33,6 +33,10 @@ Every file is a modified version of the original: converted to ONNX, given fixed
 `SM8650` = Snapdragon 8 Gen 3). `manifest.json` lists every file with its size and SHA-256 and which chip set it
 belongs to. Sources, changes and full licence texts: [`LICENSES/`](LICENSES/MODEL_NOTICES.txt).
 
+The root of this repository is the **Android** set. **`pc/`** is the **Windows** set, with its own
+`pc/manifest.json`: the same models, with NPU programs for Snapdragon X Elite PCs (`pc/npu/X1E/`, SC8380XP) and an
+8-bit CPU set (`pc/cpu/`) for other PCs.
+
 The NPU programs were compiled with Qualcomm AI Engine Direct (QNN) and are provided only for use by the GlowJob
 app. Qualcomm, Snapdragon and Hexagon are trademarks of Qualcomm Incorporated.
 
