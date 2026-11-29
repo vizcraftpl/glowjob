@@ -1,0 +1,83 @@
+# GlowJob user guide (PC)
+
+Start GlowJob with `.venv\Scripts\python gui.py` (see the [README](../README.md) for setup). On first start, read
+the AI models' use restrictions and click **I agree**; **Licences** in the top bar shows every licence later.
+
+The window has three columns: **files** on the left, **settings** in the middle, **original and result** on the
+right.
+
+## 1. Pick photos
+
+- The folder field at the top left shows a folder's images; **↑** goes up a level, **…** picks another folder,
+  double-click a folder to open it. **+ Files** adds single images from anywhere.
+- Click an image to see it under **Original**; **←** / **→** browse. Select several (Ctrl/Shift-click, or
+  **All**) to process them in one go.
+- **Output folder** (bottom left) is where results are saved; **Open** opens it.
+
+## 2. Choose a mode
+
+| Mode | Result |
+|---|---|
+| **Relight** | New, virtual 3-D light on your photo. Colours and background stay. |
+| **New background** | The subject as shot, on an AI-generated scene or your own picture. |
+| **Relight + new background** | AI scene, subject relit to match it. |
+| **Remove background** | Transparent PNG cut-out. |
+| **Remove background + upscale** | Transparent PNG, upscaled on the GPU. |
+| **Upscale only** | Real-ESRGAN on the GPU. |
+
+Each mode shows whether its models are loaded; **Load** loads them ahead of time (otherwise the first job does).
+
+## 3. Look & light
+
+- **Look tiles** (Warm bedroom, Golden hour, Studio, Neon night, …) set the light's colour and mood; **Custom**
+  is your own description (edit it in **Advanced…**).
+- **Light direction:** click where the light should come from; the middle is soft, all-round light.
+- **Effect** – strength of the new light. **Softness** – how soft its shadows are.
+- **Subject light** (Relight + new background): **Virtual 3-D** lights the subject with the 3-D light
+  (predictable), **IC-Light** lets the AI relight it (more natural blend, can change details).
+- **Advanced…** – the full scene / light description, what to avoid, steps and guidance.
+
+## 4. Background scene (new-background modes)
+
+- Describe the place, or click **🖼 Use my picture…** to put the subject in front of your own picture (the light
+  is then matched to it); **✕** removes it.
+- **Detail** – the working size of the AI scene (larger = finer and slower).
+- **Variation** – each number gives a different scene; **🎲** picks another.
+
+## 5. Upscale
+
+**Scale** (1×, 2×, 4×) and the Real-ESRGAN **Model**. In the new-background modes the AI scene is sharpened
+before it is scaled to photo size.
+
+## 6. Preview and process
+
+- **👁 Preview** – a quick, smaller result of the selected photo.
+- **🎲 4 variations** – four AI scenes side by side; click one to see it large and **Use** it.
+- **▶ Process selected** – full-size results for every selected photo, saved to the output folder. The progress
+  bar shows the stage and time left; **✕ Cancel** stops the job (photos already finished stay saved).
+- Click **Original** or **Result** to see it large (scroll to zoom, drag to move). **Open in Affinity** opens the
+  image in Affinity Photo if it is installed.
+- **⤷ Continue with result** uses the result as the new input (for example relight it, then cut it out).
+
+## Command line
+
+`edit_photo.py` does the same without the window:
+
+```
+.venv\Scripts\python edit_photo.py -i photo.jpg -o out.jpg -m relight_bg -p "golden hour, park" --light left --scale 2
+```
+
+Modes: `relight`, `new_bg`, `relight_bg`, `remove_bg`, `remove_bg_up`, `enhance`. `--help` lists the rest
+(steps, guidance, seed, light strength, maximum size, upscale model).
+
+## Where things run
+
+| Part | Snapdragon X Elite | Elsewhere |
+|---|---|---|
+| Cut-out (BiRefNet) | CPU | CPU |
+| AI background (IC-Light UNet + VAE) | Hexagon NPU, fixed sizes | CPU (portable models), any size |
+| Upscale (Real-ESRGAN) | GPU (Vulkan) | GPU (Vulkan) |
+
+## Privacy
+
+Everything runs on your computer; no photo is uploaded.
