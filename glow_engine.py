@@ -203,7 +203,8 @@ def qnn_devices() -> dict:
     try:
         import onnxruntime_qnn as qnn
         try:
-            ort.register_execution_provider_library(qnn.get_ep_name(), qnn.get_library_path())
+            from glowpaths import ascii_path   # the plugin cannot load from a non-ASCII path
+            ort.register_execution_provider_library(qnn.get_ep_name(), str(ascii_path(Path(qnn.get_library_path()))))
         except Exception as e:   # already registered in this process
             if "already" not in str(e).lower():
                 raise

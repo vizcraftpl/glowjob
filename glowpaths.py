@@ -20,8 +20,29 @@ def _user_data() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "glowjob"
 
 
-DATA_DIR = _user_data() if FROZEN else APP_DIR
-MODELS_DIR = Path(os.environ["GLOWJOB_MODELS"]) if os.environ.get("GLOWJOB_MODELS") else DATA_DIR / "models"
+def ascii_path(p: Path, create: bool = False) -> Path:
+    """Windows: the folder's short 8.3 form (C:\\Users\\MATSJA~1\\...) when the path has non-ASCII characters.
+    ONNX Runtime's QNN plugin can't load from - or open NPU programs in - such a path ("No mapping for the Unicode
+    character exists in the target multi-byte code page"), e.g. under a user name like Jabłonowski."""
+    if sys.platform != "win32" or str(p).isascii():
+        return p
+    try:
+        if create:
+            p.mkdir(parents=True, exist_ok=True)
+        import ctypes
+        n = ctypes.windll.kernel32.GetShortPathNameW(str(p), None, 0)
+        if n:
+            buf = ctypes.create_unicode_buffer(n)
+            if ctypes.windll.kernel32.GetShortPathNameW(str(p), buf, n) and buf.value.isascii():
+                return Path(buf.value)
+    except Exception:
+        pass
+    return p   # no 8.3 names on this drive: the NPU may not load (logged); the CPU still works
+
+
+DATA_DIR = ascii_path(_user_data(), create=True) if FROZEN else APP_DIR
+MODELS_DIR = ascii_path(Path(os.environ["GLOWJOB_MODELS"]) if os.environ.get("GLOWJOB_MODELS") else DATA_DIR / "models",
+                        create=True)
 TOOLS_DIR = APP_DIR / "tools"
 
 
