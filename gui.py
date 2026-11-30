@@ -20,6 +20,7 @@ from PIL import Image, ImageOps, ImageTk
 
 import licences
 import onboarding
+import round_theme
 
 from glowpaths import APP_DIR as BASE_DIR, DEFAULT_INPUT, DEFAULT_OUTPUT, TOOLS_DIR   # noqa: E402
 MODELS_DIR = TOOLS_DIR / "realesrgan" / "models"   # Real-ESRGAN ncnn models (shipped with the app)
@@ -97,6 +98,12 @@ MODE_DEFS = [
     ("enhance", "Upscale only", "Real-ESRGAN on the GPU"),
 ]
 MODE_LABEL = {k: label for k, label, _ in MODE_DEFS}
+# the mode cards' title and short line, as on the phone
+MODE_CARD = {"relight": ("Relight", "New light, same photo"), "new_bg": ("New background", "AI scene, subject as shot"),
+             "relight_bg": ("Relight + background", "AI scene, subject relit"),
+             "remove_bg": ("Cut-out", "Transparent PNG"), "remove_bg_up": ("Cut-out + upscale", "Transparent, 2-4× bigger"),
+             "enhance": ("Upscale", "2-4× bigger, sharper")}
+DEFAULT_MODE = "enhance"   # nothing to load (Real-ESRGAN is a small GPU program): ready right after start
 GEN_MODES = ("relight", "new_bg", "relight_bg")
 UPSCALE_MODES = ("new_bg", "relight_bg", "enhance", "remove_bg_up")
 
@@ -121,6 +128,7 @@ STAGE_RANGES = {
 # GlowJob palette (same as the phone app)
 COL_MUTED, COL_OK, COL_BUSY, COL_ACCENT = "#b9a3d6", "#6cffc0", "#ffd15c", "#ff5ec4"
 COL_PINK, COL_GOLD, COL_VIOLET, COL_CAPTION = "#ff2ea6", "#ffd15c", "#8f2bff", 0x00240412   # caption is 0x00BBGGRR
+BG, PANEL = "#150a23", "#180c27"   # window background (theme -bg), preview panels
 
 
 # --------------------------------------------------------------------------- helpers
@@ -375,8 +383,10 @@ class App:
         self.running = False
         self.rows: list[tuple[str, str]] = []  # Treeview rows: (kind, path), kind = up | dir | img
         self.last_results: list[str] = []
-        self.prog = {"mode": "relight", "img_t0": 0.0, "batch_t0": 0.0, "img_i": 0, "img_n": 0,
+        self.prog = {"mode": DEFAULT_MODE, "img_t0": 0.0, "batch_t0": 0.0, "img_i": 0, "img_n": 0,
                      "img_frac": 0.0, "done_times": [], "indet": False}
+        self.loading = None        # mode whose models are loading
+        self.pending_load = None   # mode picked meanwhile: loaded next
         self.preview_src = {"in": None, "out": None}  # PIL images currently shown
         self._photo = {}  # keep ImageTk refs alive
         self._gen_on = True
@@ -446,10 +456,25 @@ class App:
         col = ttk.Frame(parent, width=int(300 * self.s))
         col.grid_propagate(False)
         col.columnconfigure(0, weight=1)
-        col.rowconfigure(1, weight=1)
+        col.rowconfigure(2, weight=1)
+
+        # modes: cards as on the phone; picking one loads its models
+        modes = ttk.Frame(col)
+        modes.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        self.mode_var = tk.StringVar(value=DEFAULT_MODE)
+        self.mode_tiles = {}
+        gap = int(6 * self.s)
+        mw, mh = (int(300 * self.s) - gap) // 2, int(64 * self.s)
+        for i, (k, _label, desc) in enumerate(MODE_DEFS):
+            title, sub = MODE_CARD[k]
+            t = ModeTile(modes, k, title, sub, mw, mh, command=self.pick_mode, scale=self.s)
+            t.grid(row=i // 2, column=i % 2, padx=(0, gap if i % 2 == 0 else 0), pady=(0, gap))
+            Tooltip(t, desc)
+            self.mode_tiles[k] = t
+        self.mode_tiles[DEFAULT_MODE].set_selected(True)
 
         top = ttk.Frame(col)
-        top.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        top.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         top.columnconfigure(1, weight=1)
         ttk.Button(top, text="↑", width=3, command=self.go_up).grid(row=0, column=0, padx=(0, 6))
         self.folder_var = tk.StringVar(value=str(DEFAULT_INPUT))
@@ -459,7 +484,7 @@ class App:
         ttk.Button(top, text="…", width=3, command=self.pick_folder).grid(row=0, column=2, padx=(6, 0))
 
         tf = ttk.Frame(col)
-        tf.grid(row=1, column=0, sticky="nsew")
+        tf.grid(row=2, column=0, sticky="nsew")
         tf.columnconfigure(0, weight=1)
         tf.rowconfigure(0, weight=1)
         self.tree = ttk.Treeview(tf, show="tree", selectmode="extended")
@@ -473,16 +498,16 @@ class App:
         self.tree.bind("<Return>", lambda e: self.open_row())
 
         nav = ttk.Frame(col)
-        nav.grid(row=2, column=0, sticky="ew", pady=(8, 2))
+        nav.grid(row=3, column=0, sticky="ew", pady=(8, 2))
         for sym, cmd in (("⏮", "first"), ("◀", "prev"), ("▶", "next"), ("⏭", "last")):
             ttk.Button(nav, text=sym, width=3, command=lambda c=cmd: self.nav(c)).pack(side="left", padx=(0, 4))
         ttk.Button(nav, text="+ Files", command=self.add_files).pack(side="right")
         ttk.Button(nav, text="All", command=self.select_all).pack(side="right", padx=(0, 4))
         self.count_lbl = ttk.Label(col, text="", style="Muted.TLabel")
-        self.count_lbl.grid(row=3, column=0, sticky="w", pady=(2, 10))
+        self.count_lbl.grid(row=4, column=0, sticky="w", pady=(2, 10))
 
         out = ttk.Frame(col)
-        out.grid(row=4, column=0, sticky="ew")
+        out.grid(row=5, column=0, sticky="ew")
         out.columnconfigure(0, weight=1)
         ttk.Label(out, text="Output folder", style="Section.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 4))
         self.out_var = tk.StringVar(value=str(DEFAULT_OUTPUT))
@@ -493,31 +518,15 @@ class App:
 
     # ---- settings column
     def _build_settings(self, parent):
-        col = ttk.Frame(parent, width=int(400 * self.s))
-        col.grid_propagate(False)
+        outer = ttk.Frame(parent, width=int(400 * self.s))
+        outer.grid_propagate(False)
+        outer.columnconfigure(0, weight=1)
+        outer.rowconfigure(0, weight=1)
+        col = self._scroll_area(outer)   # the cards scroll when the screen is too short; Process stays below
         col.columnconfigure(0, weight=1)
-        col.rowconfigure(4, weight=1)
-
-        mc = self._card(col, "Mode")
-        mc.grid(row=0, column=0, sticky="ew")
-        mc.columnconfigure(0, weight=1)
-        self.mode_var = tk.StringVar(value="relight")
-        self.mode_status, self.load_btns = {}, {}
-        for i, (k, label, desc) in enumerate(MODE_DEFS):
-            rb = ttk.Radiobutton(mc, text=label, value=k, variable=self.mode_var, command=self.on_mode)
-            rb.grid(row=i, column=0, sticky="w", pady=1)
-            Tooltip(rb, desc)
-            st = ttk.Label(mc, text="○ not loaded", foreground=COL_MUTED, font=("Segoe UI Variable Text", 9))
-            st.grid(row=i, column=1, sticky="e", padx=8)
-            b = ttk.Button(mc, text="Load", width=6, command=lambda m=k: self.load_mode(m))
-            b.grid(row=i, column=2, pady=1)
-            Tooltip(b, "Load this mode's models now so processing starts immediately")
-            self.mode_status[k], self.load_btns[k] = st, b
-        self.mode_desc = ttk.Label(mc, text="", style="Muted.TLabel", wraplength=int(370 * self.s))
-        self.mode_desc.grid(row=len(MODE_DEFS), column=0, columnspan=3, sticky="w", pady=(4, 0))
 
         lc = self._card(col, "Look & light")
-        lc.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        lc.grid(row=1, column=0, sticky="ew")
         lc.columnconfigure(1, weight=1)
         self.gen_widgets = []
         self.preset_var = tk.StringVar(value="Warm bedroom")
@@ -537,7 +546,7 @@ class App:
         for i, (name, prompt, c1, c2, desc) in enumerate(LOOKS + [("Custom", None, "#2f1e44", "#1d0f2e",
                                                                      "Write your own scene / light description")]):
             t = LookTile(tiles, name, c1, c2, tw, th, command=self.pick_look, scale=self.s)
-            t.grid(row=i // 5, column=i % 5, padx=(0, 4), pady=(0, 4))
+            t.grid(row=i // 5, column=i % 5, padx=(0, int(4 * self.s)), pady=(0, int(4 * self.s)))
             Tooltip(t, desc + ("" if prompt is None else f"\n\nPrompt: {prompt}"))
             self.tiles[name] = t
         self.tiles["Warm bedroom"].set_selected(True)
@@ -581,7 +590,7 @@ class App:
         Tooltip(self.soft_scale, "Hard, defined shadows (left) ↔ soft light that wraps around the body (right)")
         self.soft_var.trace_add("write", lambda *_: self._schedule_live())
         self.lstr_var.trace_add("write", lambda *_: self._schedule_live())
-        scb.bind("<<ComboboxSelected>>", lambda e: self.refresh_status())
+        scb.bind("<<ComboboxSelected>>", lambda e: (self.refresh_status(), self.ensure_loaded(self.mode_var.get())))
         Tooltip(scb, "Working size of the AI. 512 = faster, 768 = more detail. Both run on the NPU; "
                      "other sizes fall back to the CPU.")
 
@@ -625,7 +634,7 @@ class App:
         sw, sh = int(68 * self.s), int(30 * self.s)
         for i, (value, label, c1, c2) in enumerate(SCENE_TILES):
             t = LookTile(st, label, c1, c2, sw, sh, command=lambda _n, v=value: self.pick_scene(v), scale=self.s)
-            t.grid(row=i // 5, column=i % 5, padx=(0, 4), pady=(0, 4))
+            t.grid(row=i // 5, column=i % 5, padx=(0, int(4 * self.s)), pady=(0, int(4 * self.s)))
             Tooltip(t, "Auto: the look's own scene" if not value else f"Background: {value}")
             self.scene_tiles[value] = t
         self.scene_tiles[""].set_selected(True)
@@ -669,15 +678,48 @@ class App:
         self.upmodel_cb = ttk.Combobox(uc, textvariable=self.upmodel_var, values=models, state="readonly")
         self.upmodel_cb.grid(row=1, column=1, columnspan=3, sticky="ew", pady=(4, 0))
 
-        act = ttk.Frame(col)
-        act.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+        act = ttk.Frame(outer)
+        act.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         act.columnconfigure(0, weight=1)
         self.run_btn = ttk.Button(act, text="▶  Process selected", style="Accent.TButton", command=self.run)
         self.run_btn.grid(row=0, column=0, sticky="ew", ipady=4)
         self.stop_btn = ttk.Button(act, text="✕  Cancel", command=self.stop, state="disabled")
         Tooltip(self.stop_btn, "Stop the current image right away and skip the rest of the batch")
         self.stop_btn.grid(row=0, column=1, padx=(8, 0), ipady=4)
-        return col
+        return outer
+
+    def _scroll_area(self, parent) -> ttk.Frame:
+        """A frame in parent's row 0 that scrolls vertically (wheel or scrollbar) when it is taller than the
+        space it gets; the scrollbar only shows then."""
+        cv = tk.Canvas(parent, bg=BG, highlightthickness=0, bd=0)
+        sb = ttk.Scrollbar(parent, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb.set)
+        cv.grid(row=0, column=0, sticky="nsew")
+        inner = ttk.Frame(cv)
+        win = cv.create_window(0, 0, window=inner, anchor="nw")
+
+        def update(_e=None):
+            cv.configure(scrollregion=(0, 0, inner.winfo_reqwidth(), inner.winfo_reqheight()))
+            if inner.winfo_reqheight() > cv.winfo_height() > 1:
+                sb.grid(row=0, column=1, sticky="ns", padx=(4, 0))
+            else:
+                sb.grid_remove()
+                cv.yview_moveto(0)
+
+        def wheel(e):
+            if inner.winfo_reqheight() > cv.winfo_height():
+                cv.yview_scroll(int(-e.delta / 120), "units")
+
+        inner.bind("<Configure>", update)
+        cv.bind("<Configure>", lambda e: (cv.itemconfigure(win, width=e.width), update()))
+        # wheel anywhere over the column (its children would otherwise swallow it)
+        parent.bind("<Enter>", lambda e: self.root.bind_all("<MouseWheel>", wheel), add="+")
+        def leave(e):   # also fires when the pointer moves onto a child: only unbind when really outside
+            w = self.root.winfo_containing(e.x_root, e.y_root)
+            if w is None or not str(w).startswith(str(parent)):
+                self.root.unbind_all("<MouseWheel>")
+        parent.bind("<Leave>", leave, add="+")
+        return inner
 
     # ---- view column
     def _build_view(self, parent):
@@ -698,8 +740,8 @@ class App:
         aff_out.grid(row=0, column=1, sticky="e", pady=(0, 4))
         Tooltip(aff_in, "Open the selected input photo in Affinity")
         Tooltip(aff_out, "Open the result in Affinity (a preview is saved to a temporary file first)")
-        self.pv_in = tk.Label(pv, bg="#180c27", bd=0)
-        self.pv_out = tk.Label(pv, bg="#180c27", bd=0)
+        self.pv_in = tk.Label(pv, bg=BG, bd=0)     # redraw_previews() draws the rounded panels
+        self.pv_out = tk.Label(pv, bg=BG, bd=0)
         self.pv_in.grid(row=1, column=0, sticky="nsew")
         self.pv_out.grid(row=1, column=1, sticky="nsew", padx=(10, 0))
         self._resize_job = None
@@ -857,14 +899,20 @@ class App:
         self._resize_job = self.root.after(120, self.redraw_previews)
 
     def redraw_previews(self):
+        """Rounded panels (14 dp, like the phone's preview) with the photo's corners rounded too."""
         for key, lbl in (("in", self.pv_in), ("out", self.pv_out)):
-            img = self.preview_src[key]
-            if img is None:
-                lbl.configure(image="")
-                self._photo[key] = None
+            w, h = lbl.winfo_width() - 4, lbl.winfo_height() - 4
+            if w < 50 or h < 50:   # not laid out yet
                 continue
-            box = (lbl.winfo_width() - 4, lbl.winfo_height() - 4)
-            self._photo[key] = ImageTk.PhotoImage(fit_for_display(img, box))
+            rp, ri = 14 * self.s, round_theme.BUTTON_DP * self.s
+            panel = round_theme.round_image(Image.new("RGB", (w, h), PANEL), rp, BG)
+            img = self.preview_src[key]
+            if img is not None:
+                pad = int(6 * self.s)
+                pic = fit_for_display(img, (w - 2 * pad, h - 2 * pad))
+                panel.paste(round_theme.round_image(pic, ri, PANEL),
+                            ((w - pic.width) // 2, (h - pic.height) // 2))
+            self._photo[key] = ImageTk.PhotoImage(panel)
             lbl.configure(image=self._photo[key])
 
     def open_result(self):
@@ -995,7 +1043,8 @@ class App:
     def on_mode(self):
         self.live = False
         mode = self.mode_var.get()
-        self.mode_desc.configure(text=next(d for k, _, d in MODE_DEFS if k == mode))
+        for k, t in self.mode_tiles.items():
+            t.set_selected(k == mode)
         gen = mode in GEN_MODES
         self._gen_on = gen
         for w in self.gen_widgets:
@@ -1160,20 +1209,41 @@ class App:
         sel = self.selected_images()
         return image_size_of(sel[-1]) if sel else (3072, 4096)
 
-    def refresh_status(self, loading_mode=None):
+    def mode_ready(self, mode: str) -> tuple[bool, str]:
         ep = sys.modules.get("edit_photo")
-        for k, _, _ in MODE_DEFS:
-            lbl = self.mode_status[k]
-            if k == loading_mode:
-                lbl.configure(text="⏳ loading…", foreground=COL_BUSY)
-                continue
-            ready, text = False, "not loaded"
-            if ep is not None:
-                try:
-                    ready, text = ep.mode_status(k, int(self.size_var.get()), self.current_size())
-                except Exception:
-                    pass
-            lbl.configure(text=("● " if ready else "○ ") + text, foreground=COL_OK if ready else COL_MUTED)
+        if ep is None:   # nothing imported yet, not even ONNX Runtime
+            return False, "not loaded"
+        try:
+            return ep.mode_status(mode, int(self.size_var.get()), self.current_size())
+        except Exception:
+            return False, "not loaded"
+
+    def refresh_status(self):
+        for k, t in self.mode_tiles.items():
+            if k == self.loading:
+                t.set_status("⏳ loading…", COL_BUSY)
+            elif k == self.pending_load:
+                t.set_status("⏳ next", COL_BUSY)
+            else:
+                ready, text = self.mode_ready(k)
+                t.set_status(("● " if ready else "○ ") + text, COL_OK if ready else COL_MUTED)
+
+    def pick_mode(self, mode: str):
+        """A mode card was clicked: switch to it and load its models in the background."""
+        if self.running and not self.loading:   # processing: modes are locked
+            return
+        self.mode_var.set(mode)
+        self.on_mode()
+        self.ensure_loaded(mode)
+
+    def ensure_loaded(self, mode: str):
+        if self.loading:   # one load at a time: the last mode picked meanwhile loads next
+            self.pending_load = mode if mode != self.loading else None
+            self.refresh_status()
+            return
+        if self.running or self.mode_ready(mode)[0]:
+            return
+        self.load_mode(mode)
 
     # ------------------------------------------------------------------ actions
     def params(self) -> dict:
@@ -1201,8 +1271,8 @@ class App:
         self.running = on
         self.run_btn.state(["disabled"] if on else ["!disabled"])
         self.stop_btn.state(["!disabled"] if on and not loading else ["disabled"])
-        for b in self.load_btns.values():
-            b.state(["disabled"] if on else ["!disabled"])
+        for t in self.mode_tiles.values():   # modes stay pickable while models load, not while processing
+            t.set_enabled(not on or loading)
         self._apply_specifics()
 
     def reset_bars(self):
@@ -1292,7 +1362,8 @@ class App:
         if g:
             lw, lh = self.pv_out.winfo_width(), self.pv_out.winfo_height()
             gw, gh = g["size"]
-            k = min((lw - 4) / gw, (lh - 4) / gh, 1.0)
+            pad = 4 + 2 * int(6 * self.s)   # as in redraw_previews()
+            k = min((lw - pad) / gw, (lh - pad) / gh, 1.0)
             x = (event.x - (lw - gw * k) / 2) / k
             y = (event.y - (lh - gh * k) / 2) / k
             for i, (x0, y0, x1, y1) in enumerate(g["boxes"]):
@@ -1336,8 +1407,9 @@ class App:
             return
         self.prog.update(mode=mode, img_i=0, img_n=0, img_frac=0.0, indet=False)
         self.reset_bars()
+        self.loading = mode
         self.set_busy(True, loading=True)
-        self.refresh_status(loading_mode=mode)
+        self.refresh_status()
         threading.Thread(target=load_job, daemon=True,
                          args=(self.q, mode, int(self.size_var.get()), self.current_size(),
                                float(self.cfg_var.get()))).start()
@@ -1461,8 +1533,12 @@ class App:
                     self.bar_txt["batch"].configure(text=f"Done {len(self.last_results)}/{self.prog['img_n']} in "
                                                          f"{fmt_time(time.time() - self.prog['batch_t0'])}")
                 elif kind == "loaded":
+                    self.loading = None
                     self.bars["step"].configure(mode="determinate", value=100)
                     self._finish_bars(f"Models loaded · {MODE_LABEL[data]}")
+                    nxt, self.pending_load = self.pending_load, None
+                    if nxt:
+                        self.ensure_loaded(nxt)
         except queue.Empty:
             pass
         self.root.after(50, self.poll)
@@ -1500,30 +1576,35 @@ class LookTile(tk.Canvas):
         b = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
         return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(a, b))
 
+    @staticmethod
+    def _rgb(c):
+        return np.array([int(c[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float32)
+
     def draw(self):
+        """Rounded tile (8 dp corners, like the phone): light-to-shadow gradient, darker band behind the name,
+        neon outline when selected."""
         self.delete("all")
         w, h = self.w, self.h
-        for x in range(0, w, 2):  # diagonal-ish light-to-shadow gradient
-            col = self._mix(self.c1, self.c2, x / max(1, w - 1))
-            if not self.enabled:
-                col = self._mix(col, "#150a23", 0.65)
-            self.create_line(x, 0, x, h, fill=col, width=2)
-        self.create_rectangle(0, h * 0.55, w, h, fill="#000000", stipple="gray50", outline="")
+        r = round_theme.BUTTON_DP * self.s
+        t = np.linspace(0, 1, w, dtype=np.float32)[None, :, None]
+        img = self._rgb(self.c1) * (1 - t) + self._rgb(self.c2) * t
+        img = np.repeat(img, h, 0)
+        img[int(h * 0.55):] *= 0.5                                   # band behind the name
+        if not self.enabled:
+            img = img * 0.35 + self._rgb(BG) * 0.65
+        if self.selected:   # neon frame: violet -> pink -> gold, like the logo
+            neon = np.where(t < 0.5, self._rgb(COL_VIOLET) * (1 - t * 2) + self._rgb(COL_PINK) * t * 2,
+                            self._rgb(COL_PINK) * (2 - t * 2) + self._rgb(COL_GOLD) * (t * 2 - 1))
+            a = round_theme.ring(w, h, r, max(2.0, 2.5 * self.s))[..., None]
+            img = img * (1 - a) + neon * a
+        a = round_theme.rounded(w, h, r)[..., None]
+        img = img * a + self._rgb(BG) * (1 - a)
+        self._img = ImageTk.PhotoImage(Image.fromarray(img.round().clip(0, 255).astype(np.uint8), "RGB"))
+        self.create_image(0, 0, image=self._img, anchor="nw")
         self.create_text(int(7 * self.s), h - int(5 * self.s), text=self.name, anchor="sw",
                          fill="#ffffff" if self.enabled else "#7f7091",
                          font=("Segoe UI Variable Text",
                                8 if len(self.name) <= 10 else 7 if len(self.name) <= 11 else 6, "bold"))
-        if self.selected:   # neon frame: violet -> pink -> gold, like the logo
-            bw = max(2, int(2.5 * self.s))
-            def neon(t):
-                return self._mix(COL_VIOLET, COL_PINK, t * 2) if t < 0.5 else self._mix(COL_PINK, COL_GOLD, t * 2 - 1)
-            step = 3
-            for x in range(0, w, step):
-                c = neon(x / max(1, w - 1))
-                self.create_line(x, bw / 2, x + step, bw / 2, fill=c, width=bw)
-                self.create_line(x, h - bw / 2, x + step, h - bw / 2, fill=c, width=bw)
-            self.create_line(bw / 2, 0, bw / 2, h, fill=neon(0), width=bw)
-            self.create_line(w - bw / 2, 0, w - bw / 2, h, fill=neon(1), width=bw)
 
     def set_selected(self, on):
         self.selected = on
@@ -1533,6 +1614,62 @@ class LookTile(tk.Canvas):
         self.enabled = on
         self.configure(cursor="hand2" if on else "arrow")
         self.draw()
+
+
+class ModeTile(tk.Canvas):
+    """A mode card as on the phone: rounded panel with title, short description and the models' status; the
+    selected one gets a deeper fill and the neon outline."""
+
+    FILL, FILL_SEL = "#1e0a36", "#3a0f4e"   # the phone's Glow.Panel / Glow.CardSel
+
+    def __init__(self, parent, key, title, sub, w, h, command, scale=1.0):
+        super().__init__(parent, width=w, height=h, highlightthickness=0, bd=0, bg=BG, cursor="hand2")
+        self.key, self.title, self.sub, self.w, self.h, self.s = key, title, sub, w, h, scale
+        self.selected, self.enabled = False, True
+        self.status, self.status_col = "", COL_MUTED
+        self.bind("<Button-1>", lambda e: self.enabled and command(key))
+        self.draw()
+
+    def draw(self):
+        self.delete("all")
+        w, h, s = self.w, self.h, self.s
+        r = 10 * s
+        rgb = LookTile._rgb
+        img = np.broadcast_to(rgb(self.FILL_SEL if self.selected else self.FILL), (h, w, 3)).astype(np.float32)
+        if self.selected:
+            t = np.linspace(0, 1, w, dtype=np.float32)[None, :, None]
+            neon = np.where(t < 0.5, rgb(COL_VIOLET) * (1 - t * 2) + rgb(COL_PINK) * t * 2,
+                            rgb(COL_PINK) * (2 - t * 2) + rgb(COL_GOLD) * (t * 2 - 1))
+            a = round_theme.ring(w, h, r, max(1.5, 1.5 * s))[..., None]
+            img = img * (1 - a) + neon * a
+        a = round_theme.rounded(w, h, r)[..., None]
+        img = img * a + rgb(BG) * (1 - a)
+        self._img = ImageTk.PhotoImage(Image.fromarray(img.round().clip(0, 255).astype(np.uint8), "RGB"))
+        self.create_image(0, 0, image=self._img, anchor="nw")
+        x, dim = int(10 * s), not self.enabled
+        self.create_text(x, int(7 * s), text=self.title, anchor="nw", fill="#7f7091" if dim else "#ffffff",
+                         font=("Segoe UI Variable Text", 10 if len(self.title) <= 18 else 9, "bold"))
+        self.create_text(x, int(25 * s), text=self.sub, anchor="nw",
+                         fill=COL_ACCENT if self.selected and not dim else COL_MUTED,
+                         font=("Segoe UI Variable Text", 8))
+        self.create_text(x, h - int(6 * s), text=self.status, anchor="sw", fill=self.status_col,
+                         font=("Segoe UI Variable Text", 7))
+
+    def set_selected(self, on):
+        if on != self.selected:
+            self.selected = on
+            self.draw()
+
+    def set_enabled(self, on):
+        if on != self.enabled:
+            self.enabled = on
+            self.configure(cursor="hand2" if on else "arrow")
+            self.draw()
+
+    def set_status(self, text, colour):
+        if (text, colour) != (self.status, self.status_col):
+            self.status, self.status_col = text, colour
+            self.draw()
 
 
 class LightPicker(tk.Canvas):
@@ -1592,10 +1729,14 @@ class LightPicker(tk.Canvas):
         lc = np.array([int(light[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float32)
         bg = np.array([38, 38, 38], dtype=np.float32)
         f = self.falloff(n, d) ** 1.6
-        rgb = (bg + (lc - bg) * f[..., None]).clip(0, 255).astype(np.uint8)
-        self._wash = ImageTk.PhotoImage(Image.fromarray(rgb, "RGB"))
+        rgb = bg + (lc - bg) * f[..., None]
+        r = n * 12 / 104   # 12 dp corners at the usual 104 dp size, like the phone's light picker
+        a = round_theme.ring(n, n, r, max(1.0, n / 104))[..., None]                 # thin outline
+        rgb = rgb * (1 - a) + LookTile._rgb("#2f1e44") * a
+        a = round_theme.rounded(n, n, r)[..., None]
+        rgb = rgb * a + LookTile._rgb(BG) * (1 - a)
+        self._wash = ImageTk.PhotoImage(Image.fromarray(rgb.round().clip(0, 255).astype(np.uint8), "RGB"))
         self.create_image(0, 0, image=self._wash, anchor="nw")
-        self.create_rectangle(0, 0, n - 1, n - 1, outline="#2f1e44")
         mix = LookTile._mix
         body = mix(light, "#0c0515", 0.55) if self.enabled else "#2f1e44"
         self.create_oval(n * 0.40, n * 0.26, n * 0.60, n * 0.46, fill=body, outline="")
@@ -1754,6 +1895,18 @@ def _log_to_file():
         pass
 
 
+def set_glow_theme(root):
+    """Sun Valley in GlowJob colours (make_glow_theme.py) with phone-like rounded corners (round_theme.py)."""
+    scale = max(1.0, root.winfo_fpixels("1i") / 96)
+    round_theme.prepare(root, scale)
+    sv_ttk.TCL_THEME_FILE_PATH = BASE_DIR / "glow_theme" / "sv.tcl"
+    sv_ttk.set_theme("dark")
+    try:
+        round_theme.apply(root, scale)
+    except Exception as e:   # keeps Sun Valley's own small corners
+        print(f"[theme] rounded corners not applied: {e}")
+
+
 def main():
     _log_to_file()
     enable_dpi_awareness()
@@ -1768,8 +1921,7 @@ def main():
         root.iconbitmap(default=str(BASE_DIR / "glowjob.ico"))
     except Exception:
         pass
-    sv_ttk.TCL_THEME_FILE_PATH = BASE_DIR / "glow_theme" / "sv.tcl"   # GlowJob colours (make_glow_theme.py)
-    sv_ttk.set_theme("dark")
+    set_glow_theme(root)
     root.minsize(1100, 680)
     app = App(root)
     dark_title_bar(root)
@@ -1782,6 +1934,7 @@ def main():
             return
         onboarding.download_models(root)   # installed app: this PC's AI models, once
         onboarding.npu_request(root)       # Snapdragon PC without NPU programs: offer a GitHub request, once
+        app.ensure_loaded(app.mode_var.get())   # the default mode, ready by the time a photo is picked
     root.after(200, startup)
     root.mainloop()
 

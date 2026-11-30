@@ -65,6 +65,25 @@ def recolor_text(s: str) -> str:
     return re.sub(r"#[0-9a-f]{6}\b", lambda m: recolor_hex(m.group(0)), s)
 
 
+def round_corners(dark: str) -> str:
+    """Corner sizes from round_theme.prepare() (::glow::rb buttons/fields, ::glow::rc cards; Sun Valley's own
+    4/5 px if unset). The inner padding stays as it was, so widgets don't grow."""
+    head = ("namespace eval ::glow {\n  if {![info exists rb]} {variable rb 4}\n"
+            "  if {![info exists rc]} {variable rc 5}\n}\n")
+    dark = head + dark
+    dark = dark.replace("] -border 4 -sticky nsew", "] -border $::glow::rb -padding 4 -sticky nsew")
+    dark = dark.replace("] -border 5 -sticky nsew", "] -border $::glow::rb -padding 5 -sticky nsew")
+    dark = dark.replace("] -border 5\n", "] -border $::glow::rb -padding 5\n")          # Combobox.field
+    dark = dark.replace("image $I(card) -border 10 -padding 4", "image $I(card) -border $::glow::rc -padding 4")
+    dark = dark.replace("image $I(card) -border 5 -padding 4", "image $I(card) -border $::glow::rc -padding 4")
+    dark = dark.replace("image $I(card) -border 5 -width 0 -height 0", "image $I(card) -border $::glow::rc -padding 3")
+    # round_theme's images are large (a wide middle keeps Tk's tiling fast); without a minimum size of 1 every
+    # widget would be at least as big as its image
+    for v in ("$::glow::rb", "$::glow::rc"):
+        dark = dark.replace(f"-border {v} ", f"-border {v} -width 1 -height 1 ")
+    return dark
+
+
 def main():
     if OUT.exists():
         shutil.rmtree(OUT)
@@ -81,6 +100,7 @@ def main():
                         'Accent.TButton -padding {8 2 8 3} -anchor center -foreground "#FFFFFF"')
     dark = dark.replace('selected "#000000"', 'selected "#FFFFFF"')
     dark = recolor_text(dark)                                                   # (upper-case hexes above are kept)
+    dark = round_corners(dark)                                                  # see round_theme.py
     (OUT / "theme" / "dark.tcl").write_text(dark, encoding="utf-8")
 
     im = np.array(Image.open(SRC / "theme" / "spritesheet_dark.png").convert("RGBA"))

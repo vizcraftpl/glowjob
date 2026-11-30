@@ -1,3 +1,7 @@
+namespace eval ::glow {
+  if {![info exists rb]} {variable rb 4}
+  if {![info exists rc]} {variable rc 5}
+}
 source [file join [file dirname [info script]] sprites_dark.tcl]
 
 namespace eval ttk::theme::sv_dark {
@@ -46,7 +50,7 @@ namespace eval ttk::theme::sv_dark {
         {active focus} $I(button-focus-hover) \
         active $I(button-hover) \
         focus $I(button-focus) \
-      ] -border 4 -sticky nsew
+      ] -border $::glow::rb -width 1 -height 1 -padding 4 -sticky nsew
 
     # Toolbutton
     ttk::style layout Toolbutton {
@@ -66,7 +70,7 @@ namespace eval ttk::theme::sv_dark {
         {active focus} $I(button-focus-hover) \
         active $I(button-hover) \
         focus $I(button-focus) \
-      ] -border 4 -sticky nsew
+      ] -border $::glow::rb -width 1 -height 1 -padding 4 -sticky nsew
 
     # Accent.TButton
     ttk::style layout Accent.TButton {
@@ -89,7 +93,7 @@ namespace eval ttk::theme::sv_dark {
         {active focus} $I(button-accent-focus-hover) \
         active $I(button-accent-hover) \
         focus $I(button-accent-focus) \
-      ] -border 4 -sticky nsew
+      ] -border $::glow::rb -width 1 -height 1 -padding 4 -sticky nsew
 
     # Menubutton
     ttk::style layout TMenubutton {
@@ -110,7 +114,7 @@ namespace eval ttk::theme::sv_dark {
         {active focus} $I(button-focus-hover) \
         active $I(button-hover) \
         focus $I(button-focus) \
-      ] -border 4 -sticky nsew 
+      ] -border $::glow::rb -width 1 -height 1 -padding 4 -sticky nsew 
 
     ttk::style element create Menubutton.indicator image $I(down) -width 10 -sticky e
 
@@ -133,7 +137,7 @@ namespace eval ttk::theme::sv_dark {
         {active focus} $I(button-focus-hover) \
         active $I(button-hover) \
         focus $I(button-focus) \
-      ] -border 4 -sticky nsew 
+      ] -border $::glow::rb -width 1 -height 1 -padding 4 -sticky nsew 
 
     ttk::style element create OptionMenu.indicator image $I(down) -width 10 -sticky e
 
@@ -227,7 +231,7 @@ namespace eval ttk::theme::sv_dark {
         {active focus} $I(button-focus-hover) \
         active $I(button-hover) \
         focus $I(button-focus) \
-      ] -border 4 -sticky nsew
+      ] -border $::glow::rb -width 1 -height 1 -padding 4 -sticky nsew
 
     # Radiobutton
     ttk::style layout TRadiobutton {
@@ -267,7 +271,7 @@ namespace eval ttk::theme::sv_dark {
         disabled $I(textbox-dis) \
         {focus !invalid} $I(textbox-focus) \
         hover $I(textbox-hover) \
-      ] -border 5 -sticky nsew
+      ] -border $::glow::rb -width 1 -height 1 -padding 5 -sticky nsew
 
     # Combobox
     ttk::style layout TCombobox {
@@ -304,7 +308,7 @@ namespace eval ttk::theme::sv_dark {
         focus $I(textbox-focus) \
         {focus !invalid} $I(textbox-focus) \
         hover $I(textbox-hover) \
-      ] -border 5
+      ] -border $::glow::rb -width 1 -height 1 -padding 5
         
     ttk::style element create Combobox.arrow image $I(down) -width 34 -sticky {}
 
@@ -330,7 +334,7 @@ namespace eval ttk::theme::sv_dark {
         focus $I(textbox-focus) \
         {focus !invalid} $I(textbox-focus) \
         hover $I(textbox-hover) \
-      ] -border 5 -sticky nsew
+      ] -border $::glow::rb -width 1 -height 1 -padding 5 -sticky nsew
 
     ttk::style element create Spinbox.uparrow image $I(up) -width 34 -height 16 -sticky {}
     ttk::style element create Spinbox.downarrow image $I(down) -width 34 -height 16 -sticky {}
@@ -400,7 +404,7 @@ namespace eval ttk::theme::sv_dark {
       }
     }
 
-    ttk::style element create Card.field image $I(card) -border 10 -padding 4 -sticky nsew
+    ttk::style element create Card.field image $I(card) -border $::glow::rc -width 1 -height 1 -padding 4 -sticky nsew
 
     # Labelframe
     ttk::style layout TLabelframe {
@@ -411,7 +415,7 @@ namespace eval ttk::theme::sv_dark {
       }
     }
 
-    ttk::style element create Labelframe.border image $I(card) -border 5 -padding 4 -sticky nsew
+    ttk::style element create Labelframe.border image $I(card) -border $::glow::rc -width 1 -height 1 -padding 4 -sticky nsew
     ttk::style configure TLabelframe.Label -font SunValleyCaptionFont
 
     # Notebook
@@ -440,7 +444,7 @@ namespace eval ttk::theme::sv_dark {
 
     ttk::style map Treeview -background {selected "#201132"} -foreground "selected $colors(-selfg)"
 
-    ttk::style element create Treeview.field image $I(card) -border 5 -width 0 -height 0
+    ttk::style element create Treeview.field image $I(card) -border $::glow::rc -width 1 -height 1 -padding 3
     
     ttk::style element create Treeheading.cell image \
       [list $I(heading-rest) \
