@@ -1,0 +1,74 @@
+# Windows x64 (Intel/AMD) installer: GlowJob-Setup-<version>-x64.exe. The ARM64 installer is built on a Snapdragon
+# PC by build_pc.ps1 -Release, which publishes the release; this workflow then attaches the x64 installer to it.
+# Run it by hand (Actions tab) with a release tag to add the x64 installer to an existing release: that builds main,
+# named after the tag (for releases made before this workflow existed).
+name: Windows x64 installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach to (e.g. v1.3.8); empty = build main, attach nothing"
+        required: false
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+          fetch-depth: 0                # the version is the commit count
+          submodules: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: Python packages and Inno Setup
+        run: |
+          python -m pip install -q --upgrade pip
+          python -m pip install -q onnxruntime numpy pillow regex psutil pyinstaller
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Build the installer
+        run: .\build_pc.ps1 -Arch x64 -Python $((Get-Command python).Source) -Version $("$env:TAG".TrimStart("v"))
+
+      - name: Test the installer (silent install, start, screenshot)
+        run: |
+          $setup = Get-Item dist\GlowJob-Setup-*-x64.exe
+          Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\GlowJob\GlowJob.exe"
+          if (-not (Test-Path $exe)) { throw "not installed: $exe" }
+          $env:GLOWJOB_SMOKE = "4"
+          $env:GLOWJOB_SMOKE_SHOT = "$PWD\dist\screenshot-x64.png"
+          $p = Start-Process $exe -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the app did not quit within 2 minutes" }
+          "GlowJob exit code: $($p.ExitCode)"
+          $log = Get-Content "$env:LOCALAPPDATA\GlowJob\glowjob.log" -Raw
+          $log
+          if ($log -notmatch "\[smoke\] window ok") { throw "the window did not open" }
+          if ($log -notmatch "upscaler found") { throw "the upscaler is missing" }
+          if (-not (Test-Path dist\screenshot-x64.png)) { throw "no screenshot" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: glowjob-windows-x64
+          path: |
+            dist/GlowJob-Setup-*-x64.exe
+            dist/screenshot-x64.png
+
+      - name: Attach to the release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$env:TAG" (Get-Item dist\GlowJob-Setup-*-x64.exe).FullName --clobber

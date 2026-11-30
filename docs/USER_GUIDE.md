@@ -2,8 +2,9 @@
 
 ## Install and first start
 
-1. Download **GlowJob-Setup-….exe** from the [latest release](https://github.com/vizcraftpl/glowjob/releases/latest)
-   and run it. If Windows says it protected your PC, click **More info** › **Run anyway** (the installer isn't
+1. Download the installer for your PC from the [latest release](https://github.com/vizcraftpl/glowjob/releases/latest)
+   and run it: **GlowJob-Setup-…-arm64.exe** for Snapdragon X, **GlowJob-Setup-…-x64.exe** for Intel or AMD
+   (Settings › System › About › System type). If Windows says it protected your PC, click **More info** › **Run anyway** (the installer isn't
    code-signed yet). Click through the setup; no administrator rights are needed.
 2. Start **GlowJob** from the Start menu or the desktop.
 3. **Before you start:** read the AI models' use restrictions and click **I agree** (**Licences** in the top bar

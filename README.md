@@ -16,14 +16,15 @@ How to use the PC app: **[User guide](docs/USER_GUIDE.md)**. The phone app has i
 
 ## Install (Windows)
 
-1. Download **GlowJob-Setup-….exe** from the [latest release](https://github.com/vizcraftpl/glowjob/releases/latest)
-   and run it. Windows may say it protected your PC (the installer isn't code-signed yet): click **More info** ›
+1. Download the installer for your PC from the [latest release](https://github.com/vizcraftpl/glowjob/releases/latest)
+   and run it: **GlowJob-Setup-…-arm64.exe** for Snapdragon X, **GlowJob-Setup-…-x64.exe** for Intel or AMD
+   (Settings › System › About › System type tells which). Windows may say it protected your PC (the installer isn't code-signed yet): click **More info** ›
    **Run anyway**. No administrator rights are needed.
 2. Start GlowJob from the Start menu or the desktop, agree to the AI models' use terms, and let it download its AI
    models once (2–3 GB; a broken connection continues where it stopped).
 
-The installer is for **Windows 11 on Snapdragon X** (ARM64). Snapdragon X Elite PCs run the AI backgrounds on the
-NPU; other Snapdragon X PCs use the CPU and can request NPU support from the app. Uninstall from Windows Settings ›
+For **Windows 11**. Snapdragon X Elite PCs run the AI backgrounds on the NPU; other Snapdragon X PCs use the CPU
+and can request NPU support from the app. Intel and AMD PCs run the AI on the CPU (slower; upscaling uses the GPU). Uninstall from Windows Settings ›
 Apps (it offers to remove the downloaded models too).
 
 ## Install (Linux)
@@ -85,9 +86,13 @@ From source the app uses the models in `models/` (below). The installed app keep
 ## Build the installer
 
 ```
-.\build_pc.ps1              # dist\GlowJob-Setup-<version>.exe  (version 1.3.<commit count>)
+.\build_pc.ps1              # dist\GlowJob-Setup-<version>-arm64.exe  (version 1.3.<commit count>)
 .\build_pc.ps1 -Release     # also publish it as a GitHub release
 ```
+
+Publishing a release starts two GitHub Actions workflows that build, install-test and attach the other packages:
+`windows.yml` (the x64 installer) and `linux.yml` (Linux packages). To add the x64 installer to an older release,
+run **Windows x64 installer** from the Actions tab with that release's tag.
 
 PyInstaller freezes the app (no Python needed on the user's PC), Inno Setup wraps it into a per-user installer.
 Needs `pip install pyinstaller` in the venv and Inno Setup 6 (`winget install JRSoftware.InnoSetup`).

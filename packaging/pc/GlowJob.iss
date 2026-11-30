@@ -5,6 +5,9 @@
 #ifndef Version
   #define Version "dev"
 #endif
+#ifndef Arch
+  #define Arch "arm64"
+#endif
 #ifndef Src
   #define Src "..\..\dist\pc\GlowJob"
 #endif
@@ -22,11 +25,17 @@ DefaultGroupName=GlowJob
 DisableProgramGroupPage=yes
 DisableDirPage=yes
 PrivilegesRequired=lowest
-; the NPU and ONNX Runtime build are for Windows on Snapdragon (ARM64)
+; arm64: Windows on Snapdragon (NPU); x64: Intel/AMD (x64compatible: also runs emulated on ARM64, though the arm64
+; build is the one to use there)
+#if Arch == "x64"
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+#else
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
+#endif
 OutputDir=..\..\dist
-OutputBaseFilename=GlowJob-Setup-{#Version}
+OutputBaseFilename=GlowJob-Setup-{#Version}-{#Arch}
 SetupIconFile=..\..\glowjob.ico
 UninstallDisplayIcon={app}\GlowJob.exe
 UninstallDisplayName=GlowJob
