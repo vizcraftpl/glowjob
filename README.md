@@ -26,20 +26,49 @@ The installer is for **Windows 11 on Snapdragon X** (ARM64). Snapdragon X Elite 
 NPU; other Snapdragon X PCs use the CPU and can request NPU support from the app. Uninstall from Windows Settings ›
 Apps (it offers to remove the downloaded models too).
 
+## Install (Linux)
+
+The [latest release](https://github.com/vizcraftpl/glowjob/releases/latest) has packages for **x86_64** and
+**ARM64 (aarch64)**:
+
+| Distribution | Install |
+|---|---|
+| Debian, Ubuntu, Mint, Pop!_OS | `sudo apt install ./glowjob_<version>_amd64.deb` (or `_arm64.deb`) |
+| Fedora, openSUSE, RHEL | `sudo dnf install ./glowjob-<version>-1.x86_64.rpm` (or `.aarch64.rpm`) |
+| Arch, Manjaro, EndeavourOS | `sudo pacman -U glowjob-<version>-1-x86_64.pkg.tar.zst` (or `-aarch64`) |
+| Any other | `chmod +x GlowJob-<version>-x86_64.AppImage` and run it |
+| By hand | unpack `glowjob-<version>-linux-<arch>.tar.gz`, run `glowjob/glowjob` |
+
+The packages put GlowJob in `/opt/glowjob`, add `glowjob` to the path and a menu entry. Models and settings go to
+`~/.local/share/glowjob` and `~/.config/glowjob`. On Linux the AI runs on the CPU (there is no NPU support there)
+and upscaling uses Vulkan: your GPU's driver, or Mesa's software Vulkan (`mesa-vulkan-drivers`, recommended by the
+packages). "Open in Affinity" becomes "Open in app" (the system's default image viewer).
+
+The packages are built by `.github/workflows/linux.yml` on GitHub's x86_64 and ARM64 machines when a release is
+published, and tested there: installed on Ubuntu, Fedora and Arch, started headless, and the upscaler run. To build
+them yourself: `bash packaging/linux/build_linux.sh` (needs Python 3.10+ with tkinter, git, curl, unzip; on ARM64
+also cmake, g++, libvulkan-dev and glslang-tools, because Real-ESRGAN is compiled there).
+
 ## Status
 
-Windows on Snapdragon X is supported (NPU for the AI backgrounds, GPU for upscaling). Linux, Intel/AMD PCs and
-automatic GPU backends are planned.
+Windows on Snapdragon X: NPU for the AI backgrounds, GPU for upscaling. Linux (x86_64, ARM64): CPU for the AI,
+Vulkan for upscaling. Intel/AMD Windows PCs and GPU backends for the AI are planned.
 
 ## Run from source
 
 Requirements: Windows 11 on ARM64 (Snapdragon X), Python 3.12 (ARM64).
 
 ```
+git clone --recursive https://github.com/vizcraftpl/glowjob.git
+cd glowjob
 python -m venv .venv
-.venv\Scripts\pip install onnxruntime onnxruntime-qnn numpy pillow regex psutil sv-ttk
+.venv\Scripts\pip install onnxruntime onnxruntime-qnn numpy pillow regex psutil
 .venv\Scripts\python gui.py
 ```
+
+The look (colours, rounded corners) is the [GlowJob theme](https://github.com/vizcraftpl/glowjob-theme)'s Tk
+package, in the git submodule `theme/`. In an existing clone, run `git submodule update --init`. To take a newer
+theme, run `git -C theme pull origin main` and commit the updated `theme` pointer.
 
 Command line: `.venv\Scripts\python edit_photo.py -i photo.jpg -o out.jpg -m relight_bg -p "golden hour, park"`
 (`--help` lists every option).

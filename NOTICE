@@ -6,7 +6,8 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 The app uses third-party software under its own licences:
   ONNX Runtime (MIT), onnxruntime-qnn (MIT; bundles Qualcomm QNN runtime libraries under Qualcomm's licence,
     which is proprietary and not covered by the Apache License)
-  NumPy (BSD-3-Clause), Pillow (MIT-CMU), regex (Apache-2.0), psutil (BSD-3-Clause), sv-ttk (MIT)
+  NumPy (BSD-3-Clause), Pillow (MIT-CMU), regex (Apache-2.0), psutil (BSD-3-Clause), the GlowJob theme (theme/, Apache-2.0;
+    its Tk part is a modified Sun Valley ttk theme by rdbende, MIT)
   Real-ESRGAN ncnn Vulkan (tools/realesrgan, MIT)
 Model tooling only (export scripts, not needed by the app): PyTorch (BSD-3-Clause), diffusers and transformers
 (Apache-2.0), safetensors (Apache-2.0), ONNX (Apache-2.0).

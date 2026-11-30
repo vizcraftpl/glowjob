@@ -1,0 +1,46 @@
+# nfpm (https://nfpm.goreleaser.com): one description for the .deb, .rpm and Arch packages.
+# build_linux.sh fills in ${VERSION}, ${NFPM_ARCH} (amd64 / arm64) and ${STAGE} (the staged files).
+name: glowjob
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${VERSION}
+release: 1
+section: graphics
+priority: optional
+maintainer: Vizcraft.pl Jacek Jabłonowski <vizcraftpl@users.noreply.github.com>
+vendor: Vizcraft.pl
+homepage: https://github.com/vizcraftpl/glowjob
+license: Apache-2.0
+description: |
+  AI photo relighting, new backgrounds, cut-outs and upscaling, processed on your computer.
+  Downloads its AI models (about 2 GB) on first start; photos never leave the computer.
+
+depends:
+  - xdg-utils
+overrides:
+  deb:
+    depends: [libvulkan1, xdg-utils, libx11-6, fontconfig, fonts-dejavu-core]
+    recommends: [mesa-vulkan-drivers]
+  rpm:
+    depends: [vulkan-loader, xdg-utils, libX11, fontconfig, dejavu-sans-fonts]
+    recommends: [mesa-vulkan-drivers]
+  archlinux:
+    depends: [vulkan-icd-loader, xdg-utils, libx11, fontconfig, ttf-dejavu]
+
+contents:
+  - src: ${STAGE}/opt/glowjob
+    dst: /opt/glowjob
+    type: tree
+  - src: /opt/glowjob/glowjob
+    dst: /usr/bin/glowjob
+    type: symlink
+  - src: ${STAGE}/usr/share/applications/glowjob.desktop
+    dst: /usr/share/applications/glowjob.desktop
+  - src: ${STAGE}/usr/share/icons/hicolor/256x256/apps/glowjob.png
+    dst: /usr/share/icons/hicolor/256x256/apps/glowjob.png
+  - src: ${STAGE}/usr/share/icons/hicolor/512x512/apps/glowjob.png
+    dst: /usr/share/icons/hicolor/512x512/apps/glowjob.png
+  - src: ${STAGE}/usr/share/licenses/glowjob/LICENSE
+    dst: /usr/share/licenses/glowjob/LICENSE
+  - src: ${STAGE}/usr/share/licenses/glowjob/NOTICE
+    dst: /usr/share/licenses/glowjob/NOTICE

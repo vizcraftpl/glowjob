@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=GlowJob
+GenericName=AI photo relighting
+Comment=Relight photos, AI backgrounds, cut-outs and upscaling - processed on your computer
+Exec=glowjob
+Icon=glowjob
+Terminal=false
+Categories=Graphics;Photography;RasterGraphics;
+Keywords=photo;relight;background;cutout;upscale;AI;
+StartupWMClass=glowjob

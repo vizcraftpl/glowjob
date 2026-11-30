@@ -15,14 +15,16 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 import numpy as np
-import sv_ttk
-from PIL import Image, ImageOps, ImageTk
+from PIL import Image, ImageOps
 
 import licences
 import onboarding
-import round_theme
 
 from glowpaths import APP_DIR as BASE_DIR, DEFAULT_INPUT, DEFAULT_OUTPUT, TOOLS_DIR   # noqa: E402
+# the GlowJob ttk theme: theme/ is the glowjob-theme repo (git submodule); the installed app bundles the package
+sys.path.insert(0, str(BASE_DIR / "theme" / "tk"))
+import glowjob_ttk  # noqa: E402
+from glowjob_ttk import rounding as round_theme  # noqa: E402
 MODELS_DIR = TOOLS_DIR / "realesrgan" / "models"   # Real-ESRGAN ncnn models (shipped with the app)
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 
@@ -126,9 +128,11 @@ STAGE_RANGES = {
 }
 
 # GlowJob palette (same as the phone app)
-COL_MUTED, COL_OK, COL_BUSY, COL_ACCENT = "#b9a3d6", "#6cffc0", "#ffd15c", "#ff5ec4"
-COL_PINK, COL_GOLD, COL_VIOLET, COL_CAPTION = "#ff2ea6", "#ffd15c", "#8f2bff", 0x00240412   # caption is 0x00BBGGRR
-BG, PANEL = "#150a23", "#180c27"   # window background (theme -bg), preview panels
+_C = glowjob_ttk.COLORS   # the theme's palette
+COL_MUTED, COL_OK, COL_BUSY, COL_ACCENT = _C["muted"], _C["ok"], _C["gold"], _C["pinkSoft"]
+COL_PINK, COL_GOLD, COL_VIOLET = _C["pink"], _C["gold"], _C["purple"]   # the logo's neon sweep
+COL_CAPTION = 0x00240412   # title bar colour, 0x00BBGGRR
+BG, PANEL = glowjob_ttk.BG, "#180c27"   # window background (the ttk theme's), preview panels
 
 
 # --------------------------------------------------------------------------- helpers
@@ -272,7 +276,7 @@ def fix_scale(sc: ttk.Scale):
     sc.bind("<ButtonPress-1>", press)
     sc.bind("<B1-Motion>", drag)
     sc.bind("<ButtonRelease-1>", lambda e: "break")
-    sc.bind("<MouseWheel>", wheel)
+    bind_wheel(sc, wheel)
 
 
 def fix_all_scales(widget):
@@ -282,16 +286,65 @@ def fix_all_scales(widget):
         fix_all_scales(child)
 
 
+# Symbols in labels: Windows' fonts have them all (emoji included). Tk 8.6 on Linux can crash (segfault in its text
+# layout) on emoji and on symbols the font lacks, so plain characters that every Linux font has are used there.
+_ALL_SYMBOLS = sys.platform in ("win32", "darwin")
+
+
+def sym(full: str, plain: str = "") -> str:
+    return full if _ALL_SYMBOLS else plain
+
+
+def to_photo(img: Image.Image) -> tk.PhotoImage:
+    """A PIL image as a Tk photo, handed over as PPM data. Not PIL's ImageTk: in the packaged Linux app its Tk bridge
+    can attach to a second copy of the Tk library and crash (segfault) the first time an image is drawn."""
+    img = img.convert("RGB")
+    return tk.PhotoImage(data=f"P6 {img.width} {img.height} 255 ".encode() + img.tobytes(), format="PPM")
+
+
+def open_path(path):
+    """Opens a file or folder with the system's default app."""
+    if sys.platform == "win32":
+        os.startfile(path)
+    else:
+        import subprocess
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        subprocess.Popen([opener, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# Windows: "Open in Affinity" (Affinity has no Linux version); elsewhere the photo opens in the default app
+OPEN_EXTERNAL = "Open in Affinity" if sys.platform == "win32" else "Open in app"
+
+
 def open_in_affinity(path) -> bool:
     """Opens a file in Affinity (registered as Affinity.exe); falls back to the default app."""
-    try:
-        r = ctypes.windll.shell32.ShellExecuteW(None, "open", "Affinity.exe", f'"{path}"', None, 1)
-        if r > 32:
-            return True
-    except Exception:
-        pass
-    os.startfile(path)
+    if sys.platform == "win32":
+        try:
+            r = ctypes.windll.shell32.ShellExecuteW(None, "open", "Affinity.exe", f'"{path}"', None, 1)
+            if r > 32:
+                return True
+        except Exception:
+            pass
+    open_path(path)
     return False
+
+
+def bind_wheel(widget, handler, everywhere: bool = False):
+    """Mouse wheel on every platform: Windows/macOS send <MouseWheel> with a delta, X11 (Linux) sends buttons 4
+    and 5 - those get delta +-120 here, so handlers only look at e.delta."""
+    def x11(e, d):
+        e.delta = d
+        return handler(e)
+    bind = widget.bind_all if everywhere else widget.bind
+    bind("<MouseWheel>", handler)
+    if sys.platform.startswith("linux"):
+        bind("<Button-4>", lambda e: x11(e, 120))
+        bind("<Button-5>", lambda e: x11(e, -120))
+
+
+def unbind_wheel(widget):
+    for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        widget.unbind_all(seq)
 
 
 # --------------------------------------------------------------------------- background jobs
@@ -388,7 +441,7 @@ class App:
         self.loading = None        # mode whose models are loading
         self.pending_load = None   # mode picked meanwhile: loaded next
         self.preview_src = {"in": None, "out": None}  # PIL images currently shown
-        self._photo = {}  # keep ImageTk refs alive
+        self._photo = {}  # keep the Tk photos alive
         self._gen_on = True
         self._ph_active = {}   # entries currently showing their grey hint text
         self._light_on = True
@@ -409,12 +462,21 @@ class App:
     # ------------------------------------------------------------------ ui
     def _build_styles(self):
         st = ttk.Style()
-        st.configure(".", font=("Segoe UI Variable Text", 10))
-        st.configure("Title.TLabel", font=("Segoe UI Variable Display", 15, "bold"))
-        st.configure("Section.TLabel", font=("Segoe UI Variable Text", 10, "bold"))
-        st.configure("Muted.TLabel", foreground=COL_MUTED, font=("Segoe UI Variable Text", 9))
-        st.configure("Chip.TLabel", font=("Segoe UI Variable Text", 9), padding=(8, 2))
-        st.configure("Link.TLabel", foreground=COL_ACCENT, font=("Segoe UI Variable Text", 9, "underline"))
+        # named fonts, kept alive here: ttk styles given plain font descriptions crash Tk on Linux (segfault in
+        # Tk_ComputeTextLayout) - ttk doesn't hold on to fonts it didn't create
+        import tkinter.font as tkfont
+        text, display = "Segoe UI Variable Text", "Segoe UI Variable Display"
+        self.fonts = {name: tkfont.Font(self.root, name=f"glowjob_{name}", family=fam, size=size, weight=w,
+                                        underline=u, exists=False)
+                      for name, fam, size, w, u in (("body", text, 10, "normal", 0), ("title", display, 15, "bold", 0),
+                                                     ("section", text, 10, "bold", 0), ("small", text, 9, "normal", 0),
+                                                     ("link", text, 9, "normal", 1))}
+        st.configure(".", font="glowjob_body")
+        st.configure("Title.TLabel", font="glowjob_title")
+        st.configure("Section.TLabel", font="glowjob_section")
+        st.configure("Muted.TLabel", foreground=COL_MUTED, font="glowjob_small")
+        st.configure("Chip.TLabel", font="glowjob_small", padding=(8, 2))
+        st.configure("Link.TLabel", foreground=COL_ACCENT, font="glowjob_link")
         st.configure("Treeview", rowheight=int(22 * self.s))
 
     @staticmethod
@@ -499,8 +561,8 @@ class App:
 
         nav = ttk.Frame(col)
         nav.grid(row=3, column=0, sticky="ew", pady=(8, 2))
-        for sym, cmd in (("⏮", "first"), ("◀", "prev"), ("▶", "next"), ("⏭", "last")):
-            ttk.Button(nav, text=sym, width=3, command=lambda c=cmd: self.nav(c)).pack(side="left", padx=(0, 4))
+        for label, cmd in ((sym("⏮", "«"), "first"), ("◀", "prev"), ("▶", "next"), (sym("⏭", "»"), "last")):
+            ttk.Button(nav, text=label, width=3, command=lambda c=cmd: self.nav(c)).pack(side="left", padx=(0, 4))
         ttk.Button(nav, text="+ Files", command=self.add_files).pack(side="right")
         ttk.Button(nav, text="All", command=self.select_all).pack(side="right", padx=(0, 4))
         self.count_lbl = ttk.Label(col, text="", style="Muted.TLabel")
@@ -574,7 +636,7 @@ class App:
         ttk.Label(right, text="Variation").grid(row=3, column=0, sticky="w", pady=(6, 0))
         se = ttk.Entry(right, textvariable=self.seed_var, width=9)
         se.grid(row=3, column=1, sticky="w", padx=(6, 0), pady=(6, 0))
-        rnd = ttk.Button(right, text="🎲", width=3, command=self.random_seed)
+        rnd = ttk.Button(right, text=sym("🎲", "↻"), width=3, command=self.random_seed)
         rnd.grid(row=3, column=2, sticky="w", padx=(4, 0), pady=(6, 0))
         Tooltip(se, "Each number gives a different take on the same look. Same number = same result.")
         Tooltip(rnd, "Try a random variation")
@@ -597,9 +659,9 @@ class App:
         pb = ttk.Frame(lc)
         pb.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         pb.columnconfigure((0, 1), weight=1, uniform="pb")
-        self.preview_btn = ttk.Button(pb, text="👁  Preview", command=lambda: self.preview(1))
+        self.preview_btn = ttk.Button(pb, text=sym("👁  ") + "Preview", command=lambda: self.preview(1))
         self.preview_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        self.var_btn = ttk.Button(pb, text="🎲  4 variations", command=lambda: self.preview(4))
+        self.var_btn = ttk.Button(pb, text=sym("🎲  ") + "4 variations", command=lambda: self.preview(4))
         self.var_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
         Tooltip(self.preview_btn, "Quick real preview of the selected photo with these settings (~10-20 s)")
         Tooltip(self.var_btn, "Four takes side by side - click the one you like, then Process for full quality")
@@ -649,7 +711,7 @@ class App:
         prow.grid(row=2, column=0, sticky="ew", pady=(6, 0))
         prow.columnconfigure(1, weight=1)
         self.bg_image_var = tk.StringVar(value="")
-        self.pic_btn = ttk.Button(prow, text="🖼  Use my picture…", command=self.pick_bg_image)
+        self.pic_btn = ttk.Button(prow, text=sym("🖼  ") + "Use my picture…", command=self.pick_bg_image)
         self.pic_btn.grid(row=0, column=0, sticky="w")
         self.pic_lbl = ttk.Label(prow, text="", style="Muted.TLabel")
         self.pic_lbl.grid(row=0, column=1, sticky="w", padx=(8, 0))
@@ -713,11 +775,11 @@ class App:
         inner.bind("<Configure>", update)
         cv.bind("<Configure>", lambda e: (cv.itemconfigure(win, width=e.width), update()))
         # wheel anywhere over the column (its children would otherwise swallow it)
-        parent.bind("<Enter>", lambda e: self.root.bind_all("<MouseWheel>", wheel), add="+")
+        parent.bind("<Enter>", lambda e: bind_wheel(self.root, wheel, everywhere=True), add="+")
         def leave(e):   # also fires when the pointer moves onto a child: only unbind when really outside
             w = self.root.winfo_containing(e.x_root, e.y_root)
             if w is None or not str(w).startswith(str(parent)):
-                self.root.unbind_all("<MouseWheel>")
+                unbind_wheel(self.root)
         parent.bind("<Leave>", leave, add="+")
         return inner
 
@@ -734,12 +796,12 @@ class App:
         ttk.Label(pv, text="Original", style="Section.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 4))
         ttk.Label(pv, text="Result", style="Section.TLabel").grid(row=0, column=1, sticky="w", padx=(10, 0),
                                                                   pady=(0, 4))
-        aff_in = ttk.Button(pv, text="Open in Affinity", command=self.affinity_input)
+        aff_in = ttk.Button(pv, text=OPEN_EXTERNAL, command=self.affinity_input)
         aff_in.grid(row=0, column=0, sticky="e", pady=(0, 4))
-        aff_out = ttk.Button(pv, text="Open in Affinity", command=self.affinity_output)
+        aff_out = ttk.Button(pv, text=OPEN_EXTERNAL, command=self.affinity_output)
         aff_out.grid(row=0, column=1, sticky="e", pady=(0, 4))
-        Tooltip(aff_in, "Open the selected input photo in Affinity")
-        Tooltip(aff_out, "Open the result in Affinity (a preview is saved to a temporary file first)")
+        Tooltip(aff_in, "Open the selected input photo in " + ("Affinity" if sys.platform == "win32" else "its default app"))
+        Tooltip(aff_out, "Open the result in " + ("Affinity" if sys.platform == "win32" else "its default app") + " (a preview is saved to a temporary file first)")
         self.pv_in = tk.Label(pv, bg=BG, bd=0)     # redraw_previews() draws the rounded panels
         self.pv_out = tk.Label(pv, bg=BG, bd=0)
         self.pv_in.grid(row=1, column=0, sticky="nsew")
@@ -760,7 +822,7 @@ class App:
         self.result_lbl = ttk.Label(res, text="", style="Link.TLabel", cursor="hand2")
         self.result_lbl.grid(row=0, column=0, sticky="w")
         self.result_lbl.bind("<Button-1>", lambda e: self.open_result())
-        self.cont_btn = ttk.Button(res, text="⤷ Continue with result", command=self.continue_with_result,
+        self.cont_btn = ttk.Button(res, text=sym("⤷", "↳") + " Continue with result", command=self.continue_with_result,
                                    state="disabled")
         self.cont_btn.grid(row=0, column=1)
         Tooltip(self.cont_btn, "Use the last task's result(s) as input for the next step (e.g. relight → upscale)")
@@ -809,7 +871,7 @@ class App:
             pass
         self.rows += [("dir", d) for d in dirs] + [("img", i) for i in imgs]
         for i, (k, path) in enumerate(self.rows):
-            text = "↑  .." if k == "up" else (f"📁  {Path(path).name}" if k == "dir" else f"🖼  {Path(path).name}")
+            text = "↑  .." if k == "up" else (sym("📁  ", "▸ ") + Path(path).name if k == "dir" else sym("🖼  ", "   ") + Path(path).name)
             self.tree.insert("", "end", iid=str(i), text=text)
         self.count_lbl.configure(text=f"{len(imgs)} image(s)   ·   ← / → to browse")
 
@@ -851,7 +913,7 @@ class App:
     def open_out(self):
         out = Path(self.out_var.get())
         out.mkdir(parents=True, exist_ok=True)
-        os.startfile(out)
+        open_path(out)
 
     def add_files(self):
         files = filedialog.askopenfilenames(filetypes=[("Images", "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff")])
@@ -859,7 +921,7 @@ class App:
         for f in files:
             if f not in have:
                 self.rows.append(("img", f))
-                self.tree.insert("", "end", iid=str(len(self.rows) - 1), text=f"🖼  {Path(f).name}")
+                self.tree.insert("", "end", iid=str(len(self.rows) - 1), text=sym("🖼  ", "   ") + Path(f).name)
 
     def select_all(self):
         self.tree.selection_set([str(i) for i in self.image_rows()])
@@ -912,13 +974,13 @@ class App:
                 pic = fit_for_display(img, (w - 2 * pad, h - 2 * pad))
                 panel.paste(round_theme.round_image(pic, ri, PANEL),
                             ((w - pic.width) // 2, (h - pic.height) // 2))
-            self._photo[key] = ImageTk.PhotoImage(panel)
+            self._photo[key] = to_photo(panel)
             lbl.configure(image=self._photo[key])
 
     def open_result(self):
         p = self.result_lbl.cget("text")
         if p and Path(p).exists():
-            os.startfile(p)
+            open_path(p)
 
     # ------------------------------------------------------------------ modes / status
     def set_prompt(self, text):
@@ -1221,9 +1283,9 @@ class App:
     def refresh_status(self):
         for k, t in self.mode_tiles.items():
             if k == self.loading:
-                t.set_status("⏳ loading…", COL_BUSY)
+                t.set_status(sym("⏳", "◌") + " loading…", COL_BUSY)
             elif k == self.pending_load:
-                t.set_status("⏳ next", COL_BUSY)
+                t.set_status(sym("⏳", "◌") + " next", COL_BUSY)
             else:
                 ready, text = self.mode_ready(k)
                 t.set_status(("● " if ready else "○ ") + text, COL_OK if ready else COL_MUTED)
@@ -1556,7 +1618,7 @@ class App:
             self.redraw_previews()
         except Exception as e:
             self.log_write(f"Preview failed: {e}\n")
-        self.cont_btn.configure(text="⤷ Continue with result" + ("s" if len(self.last_results) > 1 else ""))
+        self.cont_btn.configure(text=sym("⤷", "↳") + " Continue with result" + ("s" if len(self.last_results) > 1 else ""))
         self.cont_btn.state(["!disabled"])
 
 
@@ -1599,7 +1661,7 @@ class LookTile(tk.Canvas):
             img = img * (1 - a) + neon * a
         a = round_theme.rounded(w, h, r)[..., None]
         img = img * a + self._rgb(BG) * (1 - a)
-        self._img = ImageTk.PhotoImage(Image.fromarray(img.round().clip(0, 255).astype(np.uint8), "RGB"))
+        self._img = to_photo(Image.fromarray(img.round().clip(0, 255).astype(np.uint8), "RGB"))
         self.create_image(0, 0, image=self._img, anchor="nw")
         self.create_text(int(7 * self.s), h - int(5 * self.s), text=self.name, anchor="sw",
                          fill="#ffffff" if self.enabled else "#7f7091",
@@ -1620,7 +1682,7 @@ class ModeTile(tk.Canvas):
     """A mode card as on the phone: rounded panel with title, short description and the models' status; the
     selected one gets a deeper fill and the neon outline."""
 
-    FILL, FILL_SEL = "#1e0a36", "#3a0f4e"   # the phone's Glow.Panel / Glow.CardSel
+    FILL, FILL_SEL = glowjob_ttk.COLORS["panel"], glowjob_ttk.COLORS["cardSel"]   # as the phone's mode cards
 
     def __init__(self, parent, key, title, sub, w, h, command, scale=1.0):
         super().__init__(parent, width=w, height=h, highlightthickness=0, bd=0, bg=BG, cursor="hand2")
@@ -1644,7 +1706,7 @@ class ModeTile(tk.Canvas):
             img = img * (1 - a) + neon * a
         a = round_theme.rounded(w, h, r)[..., None]
         img = img * a + rgb(BG) * (1 - a)
-        self._img = ImageTk.PhotoImage(Image.fromarray(img.round().clip(0, 255).astype(np.uint8), "RGB"))
+        self._img = to_photo(Image.fromarray(img.round().clip(0, 255).astype(np.uint8), "RGB"))
         self.create_image(0, 0, image=self._img, anchor="nw")
         x, dim = int(10 * s), not self.enabled
         self.create_text(x, int(7 * s), text=self.title, anchor="nw", fill="#7f7091" if dim else "#ffffff",
@@ -1735,7 +1797,7 @@ class LightPicker(tk.Canvas):
         rgb = rgb * (1 - a) + LookTile._rgb("#2f1e44") * a
         a = round_theme.rounded(n, n, r)[..., None]
         rgb = rgb * a + LookTile._rgb(BG) * (1 - a)
-        self._wash = ImageTk.PhotoImage(Image.fromarray(rgb.round().clip(0, 255).astype(np.uint8), "RGB"))
+        self._wash = to_photo(Image.fromarray(rgb.round().clip(0, 255).astype(np.uint8), "RGB"))
         self.create_image(0, 0, image=self._wash, anchor="nw")
         mix = LookTile._mix
         body = mix(light, "#0c0515", 0.55) if self.enabled else "#2f1e44"
@@ -1787,7 +1849,7 @@ class ImageViewer(tk.Toplevel):
         self.zoom, self.cx, self.cy = 1.0, self.img.width / 2, self.img.height / 2
         self._photo, self._drag, self._job = None, None, None
         self.canvas.bind("<Configure>", lambda e: self.render())
-        self.canvas.bind("<MouseWheel>", self.on_wheel)
+        bind_wheel(self.canvas, self.on_wheel)
         self.canvas.bind("<ButtonPress-1>", lambda e: setattr(self, "_drag", (e.x, e.y)))
         self.canvas.bind("<B1-Motion>", self.on_drag)
         self.canvas.bind("<Double-Button-1>", self.toggle_100)
@@ -1814,7 +1876,7 @@ class ImageViewer(tk.Toplevel):
         crop = crop.resize((dw, dh), Image.BILINEAR if fast or s > 1 else Image.LANCZOS)
         if crop.mode == "RGBA":
             crop = fit_for_display(crop, (dw, dh))
-        self._photo = ImageTk.PhotoImage(crop)
+        self._photo = to_photo(crop)
         self.canvas.delete("all")
         self.canvas.create_image((cw - dw) / 2 if dw < cw else 0, (ch - dh) / 2 if dh < ch else 0,
                                  image=self._photo, anchor="nw")
@@ -1880,15 +1942,35 @@ class Tooltip:
             self.tip = None
 
 
+class _Tee:
+    """Writes to the log file and, when there is one (Linux started from a terminal), the console too."""
+    def __init__(self, *streams):
+        self.streams = [s for s in streams if s is not None]
+
+    def write(self, text):
+        for s in self.streams:
+            try:
+                s.write(text)
+                s.flush()
+            except Exception:
+                pass
+
+    def flush(self):
+        pass
+
+
 def _log_to_file():
-    """The installed app has no console: its messages go to %LOCALAPPDATA%\GlowJob\glowjob.log (last run)."""
+    r"""The installed app's messages go to glowjob.log (last run) in its data folder: %LOCALAPPDATA%\GlowJob on
+    Windows (no console there), ~/.local/share/glowjob on Linux (also printed to the terminal)."""
     import glowpaths
     if not glowpaths.FROZEN:
         return
     try:
         glowpaths.DATA_DIR.mkdir(parents=True, exist_ok=True)
         f = open(glowpaths.DATA_DIR / "glowjob.log", "w", encoding="utf-8", buffering=1)
-        sys.stdout = sys.stderr = f
+        sys.stdout = sys.stderr = _Tee(f, sys.__stdout__)
+        import faulthandler   # a crash in native code (Tk, ONNX Runtime) still leaves the Python stack in the log
+        faulthandler.enable(f)
         import onboarding
         print(f"GlowJob {onboarding.version()} - {time.strftime('%Y-%m-%d %H:%M:%S')}")
     except Exception:
@@ -1896,15 +1978,8 @@ def _log_to_file():
 
 
 def set_glow_theme(root):
-    """Sun Valley in GlowJob colours (make_glow_theme.py) with phone-like rounded corners (round_theme.py)."""
-    scale = max(1.0, root.winfo_fpixels("1i") / 96)
-    round_theme.prepare(root, scale)
-    sv_ttk.TCL_THEME_FILE_PATH = BASE_DIR / "glow_theme" / "sv.tcl"
-    sv_ttk.set_theme("dark")
-    try:
-        round_theme.apply(root, scale)
-    except Exception as e:   # keeps Sun Valley's own small corners
-        print(f"[theme] rounded corners not applied: {e}")
+    """The GlowJob ttk theme (glowjob-theme repo): GlowJob colours, phone-like rounded corners."""
+    glowjob_ttk.set_theme(root)
 
 
 def main():
@@ -1915,17 +1990,33 @@ def main():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("pl.vizcraft.glowjob")
     except Exception:
         pass
-    root = tk.Tk()
+    root = tk.Tk(className="glowjob")   # Linux: WM_CLASS, matches the .desktop file's StartupWMClass
+    if sys.platform.startswith("linux") and not os.environ.get("XMODIFIERS"):
+        # no input method server (XMODIFIERS unset, e.g. a bare X session or Xvfb): Tk's fallback, libX11's local
+        # input method, crashes (segfault in XCreateIC) while the window is built. Desktops with ibus/fcitx keep it.
+        root.tk.call("tk", "useinputmethods", "0")
     root.title("GlowJob")
     try:
-        root.iconbitmap(default=str(BASE_DIR / "glowjob.ico"))
+        if sys.platform == "win32":
+            root.iconbitmap(default=str(BASE_DIR / "glowjob.ico"))
+        else:
+            root.iconphoto(True, tk.PhotoImage(file=str(BASE_DIR / "glowjob.png")))
     except Exception:
         pass
+    # the model loader points sys.stdout at the app's log panel while it runs, so the checks keep today's stdout
+    smoke_out = sys.stdout
+    smoke_step = (lambda m: print(f"[smoke] {m}", file=smoke_out, flush=True)) if os.environ.get("GLOWJOB_SMOKE")         else (lambda m: None)
+    smoke_step("tk ready")
     set_glow_theme(root)
+    smoke_step("theme set")
     root.minsize(1100, 680)
     app = App(root)
+    smoke_step("window built")
     dark_title_bar(root)
-    root.state("zoomed")
+    try:
+        root.state("zoomed")                 # maximised: Windows (and macOS)
+    except tk.TclError:
+        root.attributes("-zoomed", True)     # X11
     root.app = app
     def startup():
         # first start: the AI models' use restrictions (CreativeML OpenRAIL-M) must be accepted before use
@@ -1935,7 +2026,26 @@ def main():
         onboarding.download_models(root)   # installed app: this PC's AI models, once
         onboarding.npu_request(root)       # Snapdragon PC without NPU programs: offer a GitHub request, once
         app.ensure_loaded(app.mode_var.get())   # the default mode, ready by the time a photo is picked
-    root.after(200, startup)
+    if os.environ.get("GLOWJOB_SMOKE"):   # packaging check: the window opens, the AI runtime loads, then quit
+        def smoke():
+            import onnxruntime
+            app.ensure_loaded(app.mode_var.get())
+            smoke_step(f"window ok, onnxruntime {onnxruntime.__version__}, upscaler "
+                       f"{'found' if __import__('edit_photo').REALESRGAN_EXE.exists() else 'MISSING'}")
+
+            def shot_and_quit():
+                if os.environ.get("GLOWJOB_SMOKE_SHOT"):   # a screenshot of the window, for the build log
+                    from PIL import ImageGrab
+                    root.update()
+                    x, y = root.winfo_rootx(), root.winfo_rooty()
+                    ImageGrab.grab((x, y, x + root.winfo_width(), y + root.winfo_height())).save(
+                        os.environ["GLOWJOB_SMOKE_SHOT"])
+                root.destroy()
+            root.after(int(os.environ["GLOWJOB_SMOKE"]) * 1000, shot_and_quit)
+        root.after(500, smoke)
+        smoke_step("main loop")
+    else:
+        root.after(200, startup)
     root.mainloop()
 
 

@@ -13,8 +13,13 @@
 5. On a Snapdragon X PC that GlowJob has no NPU programs for, it asks once whether you want to request them on
    GitHub (a pre-filled request with your processor, Windows version and RAM; you send it yourself).
 
-The window has three columns: **files** on the left, **settings** in the middle, **original and result** on the
-right.
+**On Linux:** install the package for your distribution from the
+[latest release](https://github.com/vizcraftpl/glowjob/releases/latest) (`.deb`, `.rpm`, Arch `.pkg.tar.zst`, or the
+AppImage for any distribution; the [README](../README.md#install-linux) has the commands), then start **GlowJob**
+from the applications menu or type `glowjob`. Steps 3 and 4 above are the same. On Linux the AI runs on the CPU.
+
+The window has three columns: **modes and files** on the left, **settings** in the middle, **original and result**
+on the right.
 
 ## 1. Pick photos
 
@@ -26,16 +31,20 @@ right.
 
 ## 2. Choose a mode
 
+The mode cards are at the top left:
+
 | Mode | Result |
 |---|---|
 | **Relight** | New, virtual 3-D light on your photo. Colours and background stay. |
 | **New background** | The subject as shot, on an AI-generated scene or your own picture. |
-| **Relight + new background** | AI scene, subject relit to match it. |
-| **Remove background** | Transparent PNG cut-out. |
-| **Remove background + upscale** | Transparent PNG, upscaled on the GPU. |
-| **Upscale only** | Real-ESRGAN on the GPU. |
+| **Relight + background** | AI scene, subject relit to match it. |
+| **Cut-out** | Transparent PNG cut-out. |
+| **Cut-out + upscale** | Transparent PNG, upscaled on the GPU. |
+| **Upscale** | Real-ESRGAN on the GPU. |
 
-Each mode shows whether its models are loaded; **Load** loads them ahead of time (otherwise the first job does).
+Clicking a card loads that mode's AI models in the background. Each card shows their status (○ not loaded,
+⏳ loading…, ● ready). **Upscale** is selected at start because it has no AI models to load. The AI-background
+modes take the longest to load.
 
 ## 3. Look & light
 
@@ -68,7 +77,8 @@ before it is scaled to photo size.
 - **▶ Process selected** – full-size results for every selected photo, saved to the output folder. The progress
   bar shows the stage and time left; **✕ Cancel** stops the job (photos already finished stay saved).
 - Click **Original** or **Result** to see it large (scroll to zoom, drag to move). **Open in Affinity** opens the
-  image in Affinity Photo if it is installed.
+  image in Affinity Photo if it is installed (on Linux the button is **Open in app** and uses your default image
+  viewer).
 - **⤷ Continue with result** uses the result as the new input (for example relight it, then cut it out).
 
 ## Command line
@@ -84,11 +94,11 @@ Modes: `relight`, `new_bg`, `relight_bg`, `remove_bg`, `remove_bg_up`, `enhance`
 
 ## Where things run
 
-| Part | Snapdragon X Elite | Elsewhere |
-|---|---|---|
-| Cut-out (BiRefNet) | CPU | CPU |
-| AI background (IC-Light UNet + VAE) | Hexagon NPU, fixed sizes | CPU (portable models), any size |
-| Upscale (Real-ESRGAN) | GPU (Vulkan) | GPU (Vulkan) |
+| Part | Snapdragon X Elite | Other Snapdragon X | Linux |
+|---|---|---|---|
+| Cut-out (BiRefNet) | CPU | CPU | CPU |
+| AI background (IC-Light UNet + VAE) | Hexagon NPU, fixed sizes | CPU (portable models), any size | CPU (portable models), any size |
+| Upscale (Real-ESRGAN) | GPU (Vulkan) | GPU (Vulkan) | GPU or software Vulkan |
 
 ## Privacy
 

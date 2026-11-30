@@ -29,14 +29,18 @@ Copy-Item tools\realesrgan\realesrgan-ncnn-vulkan.exe, tools\realesrgan\vcomp140
 Copy-Item tools\realesrgan\models\* "$esr\models"
 
 $py = Join-Path $root ".venv\Scripts\python.exe"
+# the ttk theme: theme\ is the glowjob-theme repo (git submodule)
+git submodule update --init --quiet
+if (-not (Test-Path theme\tk\glowjob_ttk\__init__.py)) { throw "theme\ is empty: run  git submodule update --init" }
 $sep = ";"
 $data = @(
-    "glow_theme${sep}glow_theme", "glowjob.ico${sep}.", "LICENSE${sep}.", "NOTICE${sep}.",
+    "theme\tk\glowjob_ttk\tcl${sep}glowjob_ttk\tcl", "theme\NOTICE${sep}glowjob_ttk", "glowjob.ico${sep}.", "LICENSE${sep}.", "NOTICE${sep}.",
     "packaging\licenses${sep}packaging\licenses", "$build\version.txt${sep}.", "$esr${sep}tools\realesrgan"
 )
 $pyArgs = @("-m", "PyInstaller", "gui.py", "--name", "GlowJob", "--noconfirm", "--clean", "--windowed",
           "--icon", (Join-Path $root "glowjob.ico"), "--distpath", "dist\pc", "--workpath", "build\pyinstaller", "--specpath", "build",
-          "--collect-all", "onnxruntime", "--collect-all", "onnxruntime_qnn", "--collect-data", "sv_ttk",
+          "--collect-all", "onnxruntime", "--collect-all", "onnxruntime_qnn",
+          "--paths", (Join-Path $root "theme\tk"), "--hidden-import", "glowjob_ttk.rounding",
           "--exclude-module", "torch", "--exclude-module", "diffusers", "--exclude-module", "transformers",
           "--exclude-module", "safetensors", "--exclude-module", "onnx", "--exclude-module", "matplotlib",
           "--exclude-module", "pytest")
@@ -62,10 +66,21 @@ if ($Release) {
     git push -q origin main
     $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
     if (-not $gh) { $gh = "C:\Program Files\GitHub CLI\gh.exe" }
-    $notes = "**Install:** download GlowJob-Setup-$version.exe below and run it. Windows may warn that the app is " +
-        "from an unknown publisher (it isn't code-signed yet): click **More info** > **Run anyway**. On first start " +
-        "GlowJob downloads its AI models (2-3 GB) once.`n`nFor Windows 11 on Snapdragon X (ARM64). See the " +
-        "[user guide](https://github.com/vizcraftpl/glowjob/blob/main/docs/USER_GUIDE.md)."
-    & $gh release create "v$version" $setup --target (git rev-parse HEAD).Trim() --title "GlowJob for Windows $version" --notes $notes --latest
+    # the Linux packages are built by .github/workflows/linux.yml when this release is published and attached
+    # to it a few minutes later
+    $notes = "## Windows`n`nDownload **GlowJob-Setup-$version.exe** and run it. Windows may warn that the app is " +
+        "from an unknown publisher (it isn't code-signed yet): click **More info** > **Run anyway**. For Windows 11 " +
+        "on Snapdragon X (ARM64); uses the NPU on Snapdragon X Elite.`n`n" +
+        "## Linux (x86_64 and ARM64)`n`n" +
+        "| Distribution | File | Install |`n|---|---|---|`n" +
+        "| Debian, Ubuntu, Mint | ``glowjob_${version}_amd64.deb`` / ``_arm64.deb`` | ``sudo apt install ./glowjob_*.deb`` |`n" +
+        "| Fedora, openSUSE, RHEL | ``glowjob-$version-1.x86_64.rpm`` / ``.aarch64.rpm`` | ``sudo dnf install ./glowjob-*.rpm`` |`n" +
+        "| Arch, Manjaro, EndeavourOS | ``glowjob-$version-1-x86_64.pkg.tar.zst`` | ``sudo pacman -U glowjob-*.pkg.tar.zst`` |`n" +
+        "| Any other | ``GlowJob-$version-x86_64.AppImage`` / ``-aarch64.AppImage`` | make it executable and run it |`n" +
+        "| Manual | ``glowjob-$version-linux-<arch>.tar.gz`` | unpack, run ``glowjob/glowjob`` |`n`n" +
+        "On Linux GlowJob runs its AI on the CPU (no NPU support there) and upscales through Vulkan.`n`n" +
+        "On first start GlowJob downloads its AI models (2-3 GB) once; photos are processed on your computer. See " +
+        "the [user guide](https://github.com/vizcraftpl/glowjob/blob/main/docs/USER_GUIDE.md)."
+    & $gh release create "v$version" $setup --target (git rev-parse HEAD).Trim() --title "GlowJob $version" --notes $notes --latest
     if ($LASTEXITCODE -ne 0) { throw "release failed" }
 }

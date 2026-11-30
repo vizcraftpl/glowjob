@@ -1,0 +1,102 @@
+# Linux packages: .deb, .rpm, Arch (.pkg.tar.zst), AppImage and .tar.gz for x86_64 and aarch64.
+# Runs on demand (Actions tab) and when a release is published: the packages are then attached to that release.
+name: Linux packages
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04        # glibc 2.35: runs on most current distributions
+            arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                # the version is the commit count
+          submodules: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake g++ libvulkan-dev glslang-tools unzip xvfb mesa-vulkan-drivers libfuse2 xdg-utils
+
+      - name: Build packages
+        run: bash packaging/linux/build_linux.sh
+
+      - name: Test the .deb (install, start, screenshot)
+        run: |
+          sudo apt-get install -y -q ./dist/linux/*.deb
+          test -L /usr/bin/glowjob
+          GLOWJOB_SMOKE=4 GLOWJOB_SMOKE_SHOT=$PWD/dist/screenshot-${{ matrix.arch }}.png \
+            xvfb-run -a -s "-screen 0 1600x1000x24" glowjob > smoke.log 2>&1 && code=0 || code=$?
+          echo "glowjob exit code: $code"
+          cat smoke.log
+          grep -q "\[smoke\] window ok" smoke.log
+          grep -q "upscaler found" smoke.log
+          test -s dist/screenshot-${{ matrix.arch }}.png
+
+      - name: Test the upscaler (software Vulkan)
+        run: |
+          build/linux/venv/bin/python -c "from PIL import Image; Image.new('RGB', (64, 48), (200, 80, 160)).save('in.png')"
+          E=/opt/glowjob/_internal/tools/realesrgan
+          $E/realesrgan-ncnn-vulkan -i in.png -o out.png -m $E/models -n realesrgan-x4plus -s 4
+          build/linux/venv/bin/python -c "from PIL import Image; s = Image.open('out.png').size; print('upscaled to', s); assert s == (256, 192)"
+
+      - name: Test the AppImage
+        run: |
+          A=$(ls dist/linux/*.AppImage)
+          chmod +x "$A"
+          APPIMAGE_EXTRACT_AND_RUN=1 GLOWJOB_SMOKE=3 xvfb-run -a "$A" | tee appimage.log
+          grep -q "\[smoke\] window ok" appimage.log
+
+      - name: Test the .rpm (Fedora)
+        run: |
+          docker run --rm -v "$PWD/dist/linux:/p" fedora:41 bash -c '
+            dnf install -y -q /p/*.rpm xorg-x11-server-Xvfb > /dev/null &&
+            (Xvfb :99 -screen 0 1600x1000x24 &) && sleep 2 &&
+            DISPLAY=:99 GLOWJOB_SMOKE=3 glowjob > s.log 2>&1; cat s.log;
+            grep -q "\[smoke\] window ok" s.log || { cat ~/.local/share/glowjob/glowjob.log; exit 1; }'
+
+      - name: Test the Arch package
+        if: matrix.arch == 'x86_64'   # the official Arch image is x86_64 only
+        run: |
+          docker run --rm -v "$PWD/dist/linux:/p" archlinux:latest bash -c '
+            pacman -Syu --noconfirm --needed xorg-server-xvfb > /dev/null &&
+            pacman -U --noconfirm /p/*.pkg.tar.zst > /dev/null &&
+            (Xvfb :99 -screen 0 1600x1000x24 &) && sleep 2 &&
+            DISPLAY=:99 GLOWJOB_SMOKE=3 glowjob > s.log 2>&1; cat s.log;
+            grep -q "\[smoke\] window ok" s.log || { cat ~/.local/share/glowjob/glowjob.log; exit 1; }'
+
+      - name: The app's log (after a failed test)
+        if: failure()
+        run: cat ~/.local/share/glowjob/glowjob.log || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: glowjob-linux-${{ matrix.arch }}
+          path: |
+            dist/linux/*
+            dist/screenshot-*.png
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/linux/* --clobber
