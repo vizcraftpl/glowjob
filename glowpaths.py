@@ -10,6 +10,30 @@ import sys
 from pathlib import Path
 
 FROZEN = bool(getattr(sys, "frozen", False))
+
+
+def _use_system_certificates():
+    """Linux packages: HTTPS trusts this distribution's CA certificates. The bundled OpenSSL comes from the Ubuntu
+    build machine and only looks in Ubuntu's places, so on Fedora, Arch, openSUSE... certificate checks failed and
+    the model download stopped with CERTIFICATE_VERIFY_FAILED. SSL_CERT_FILE / SSL_CERT_DIR set by the user win."""
+    if not FROZEN or sys.platform != "linux" or os.environ.get("SSL_CERT_FILE") or os.environ.get("SSL_CERT_DIR"):
+        return
+    for f in ("/etc/ssl/certs/ca-certificates.crt",                 # Debian, Ubuntu, Arch, Gentoo
+              "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  # Fedora, RHEL, CentOS
+              "/etc/pki/tls/certs/ca-bundle.crt",                   # older Fedora / RHEL
+              "/etc/ssl/ca-bundle.pem",                             # openSUSE
+              "/etc/ssl/cert.pem"):                                 # Alpine, others
+        if os.path.isfile(f):
+            os.environ["SSL_CERT_FILE"] = f
+            return
+    try:   # no system bundle found: Mozilla's list, shipped with the app
+        import certifi
+        os.environ["SSL_CERT_FILE"] = certifi.where()
+    except ImportError:
+        pass
+
+
+_use_system_certificates()
 # program files: code, theme, icon, licences, tools/realesrgan
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 

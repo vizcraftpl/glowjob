@@ -2032,6 +2032,15 @@ def main():
             app.ensure_loaded(app.mode_var.get())
             smoke_step(f"window ok, onnxruntime {onnxruntime.__version__}, upscaler "
                        f"{'found' if __import__('edit_photo').REALESRGAN_EXE.exists() else 'MISSING'}")
+            try:   # HTTPS as the model download does it (certificates found on this system)
+                import urllib.request
+                import model_download as md
+                req = urllib.request.Request(md.url(), headers={"User-Agent": md.USER_AGENT})
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    smoke_step(f"https ok ({len(md.parse(r.read().decode()))} model files listed, "
+                               f"certificates: {os.environ.get('SSL_CERT_FILE', 'default')})")
+            except Exception as e:
+                smoke_step(f"https FAILED: {e}")
 
             def shot_and_quit():
                 if os.environ.get("GLOWJOB_SMOKE_SHOT"):   # a screenshot of the window, for the build log

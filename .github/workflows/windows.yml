@@ -57,6 +57,7 @@ jobs:
           $log
           if ($log -notmatch "\[smoke\] window ok") { throw "the window did not open" }
           if ($log -notmatch "upscaler found") { throw "the upscaler is missing" }
+          if ($log -notmatch "\[smoke\] https ok") { throw "HTTPS (the model download) does not work" }
           if (-not (Test-Path dist\screenshot-x64.png)) { throw "no screenshot" }
 
       - uses: actions/upload-artifact@v4

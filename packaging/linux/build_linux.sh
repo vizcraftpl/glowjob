@@ -28,7 +28,7 @@ PY="${PYTHON:-python3}"
 if [ ! -x "$B/venv/bin/python" ]; then "$PY" -m venv "$B/venv"; fi
 VPY="$B/venv/bin/python"
 "$VPY" -m pip install -q --upgrade pip
-"$VPY" -m pip install -q onnxruntime numpy pillow regex psutil pyinstaller
+"$VPY" -m pip install -q onnxruntime numpy pillow regex psutil certifi pyinstaller
 "$VPY" -c "import tkinter" || { echo "python without tkinter (install python3-tk)" >&2; exit 1; }
 
 # ---------------------------------------------------------------- Real-ESRGAN ncnn Vulkan (MIT)

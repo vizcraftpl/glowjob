@@ -49,6 +49,7 @@ jobs:
           cat smoke.log
           grep -q "\[smoke\] window ok" smoke.log
           grep -q "upscaler found" smoke.log
+          grep -q "\[smoke\] https ok" smoke.log
           test -s dist/screenshot-${{ matrix.arch }}.png
 
       - name: Test the upscaler (software Vulkan)
@@ -64,6 +65,7 @@ jobs:
           chmod +x "$A"
           APPIMAGE_EXTRACT_AND_RUN=1 GLOWJOB_SMOKE=3 xvfb-run -a "$A" | tee appimage.log
           grep -q "\[smoke\] window ok" appimage.log
+          grep -q "\[smoke\] https ok" appimage.log
 
       - name: Test the .rpm (Fedora)
         run: |
@@ -71,7 +73,7 @@ jobs:
             dnf install -y -q /p/*.rpm xorg-x11-server-Xvfb > /dev/null &&
             (Xvfb :99 -screen 0 1600x1000x24 &) && sleep 2 &&
             DISPLAY=:99 GLOWJOB_SMOKE=3 glowjob > s.log 2>&1; cat s.log;
-            grep -q "\[smoke\] window ok" s.log || { cat ~/.local/share/glowjob/glowjob.log; exit 1; }'
+            grep -q "\[smoke\] window ok" s.log && grep -q "\[smoke\] https ok" s.log || { cat ~/.local/share/glowjob/glowjob.log; exit 1; }'
 
       - name: Test the Arch package
         if: matrix.arch == 'x86_64'   # the official Arch image is x86_64 only
@@ -81,7 +83,7 @@ jobs:
             pacman -U --noconfirm /p/*.pkg.tar.zst > /dev/null &&
             (Xvfb :99 -screen 0 1600x1000x24 &) && sleep 2 &&
             DISPLAY=:99 GLOWJOB_SMOKE=3 glowjob > s.log 2>&1; cat s.log;
-            grep -q "\[smoke\] window ok" s.log || { cat ~/.local/share/glowjob/glowjob.log; exit 1; }'
+            grep -q "\[smoke\] window ok" s.log && grep -q "\[smoke\] https ok" s.log || { cat ~/.local/share/glowjob/glowjob.log; exit 1; }'
 
       - name: The app's log (after a failed test)
         if: failure()
