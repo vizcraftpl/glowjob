@@ -87,7 +87,7 @@ if ($Release) {
         "publisher (it isn't code-signed yet): click **More info** > **Run anyway**.`n`n" +
         "## Linux (x86_64 and ARM64)`n`n" +
         "| Distribution | File | Install |`n|---|---|---|`n" +
-        "| Debian, Ubuntu, Mint | ``glowjob_${version}_amd64.deb`` / ``_arm64.deb`` | ``sudo apt install ./glowjob_*.deb`` |`n" +
+        "| Debian, Ubuntu, Mint | ``glowjob_${version}-1_amd64.deb`` / ``_arm64.deb`` | ``sudo apt install ./glowjob_*.deb`` |`n" +
         "| Fedora, openSUSE, RHEL | ``glowjob-$version-1.x86_64.rpm`` / ``.aarch64.rpm`` | ``sudo dnf install ./glowjob-*.rpm`` |`n" +
         "| Arch, Manjaro, EndeavourOS | ``glowjob-$version-1-x86_64.pkg.tar.zst`` | ``sudo pacman -U glowjob-*.pkg.tar.zst`` |`n" +
         "| Any other | ``GlowJob-$version-x86_64.AppImage`` / ``-aarch64.AppImage`` | make it executable and run it |`n" +
