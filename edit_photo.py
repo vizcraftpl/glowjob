@@ -202,7 +202,8 @@ def preload(mode: str, max_side: int = 512, image_size=(3072, 4096), cfg: float 
         report("Loading IC-Light", detail=f"{cw}x{ch} · {'NPU' if npu else 'portable models'}")
         _cache["last_device"] = ge.ENGINE.preload(*image_size, max_side, cfg)
     if "depth" in needs:
-        report("Loading depth model")
+        first_npu = "npu" in _qnn_devices() and not compositing.DEPTH_NPU.exists()
+        report("Loading depth model", detail="preparing it for the NPU, first time only (~1 min)" if first_npu else "")
         compositing.estimate_depth(Image.new("RGB", (64, 64)))
     if "upscaler" in needs and not REALESRGAN_EXE.exists():
         raise FileNotFoundError(f"Real-ESRGAN binary not found: {REALESRGAN_EXE}")
@@ -216,7 +217,7 @@ def mode_status(mode: str, max_side: int = 512, image_size=(3072, 4096)) -> tupl
         return False, "not loaded"
     if "depth" in needs:
         ok = compositing._depth_session is not None
-        return ok, ("ready · CPU" if ok else "not loaded")
+        return ok, (f"ready · {compositing.depth_device}" if ok else "not loaded")
     if "iclight" in needs:
         dev = ge.ENGINE.device_for(*image_size, max_side)
         if dev is None:
@@ -327,11 +328,12 @@ def mask_for(input_path, image: Image.Image) -> Image.Image:
 
 
 def depth_for(input_path, image: Image.Image) -> np.ndarray:
-    """Relative depth map for an image (Depth Anything V2 Small, ~0.3 s on the CPU), cached per file."""
+    """Relative depth map for an image (Depth Anything V2 Small: NPU, GPU or ~0.3 s on the CPU), cached per file."""
     key = (str(Path(input_path).resolve()), os.path.getmtime(input_path))
     depths = _cache.setdefault("depths", {})
     if key not in depths:
-        report("Estimating depth", detail="Depth Anything V2")
+        compositing.depth_session()
+        report("Estimating depth", detail=f"Depth Anything V2 · {compositing.depth_device}")
         small = image.copy()
         small.thumbnail((1024, 1024), Image.LANCZOS)
         if len(depths) > 50:
