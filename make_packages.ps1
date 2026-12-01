@@ -27,6 +27,7 @@ $shared = [ordered]@{
     "text_encoder.onnx"             = "$m\phone\text_encoder.onnx"
     "tokenizer\vocab.json"          = "$m\phone\tokenizer\vocab.json"
     "tokenizer\merges.txt"          = "$m\phone\tokenizer\merges.txt"
+    "restore\lowlight_curves_256.onnx" = "$m\restore\lowlight_curves_256.onnx"   # export_restore_models.py (tiny)
 }
 $cpuSet = [ordered]@{   # export_phone_cpu_models.py
     "cpu\realesrgan_x4_256.onnx" = "$m\phone\realesrgan_x4_256.onnx"
@@ -35,6 +36,7 @@ $cpuSet = [ordered]@{   # export_phone_cpu_models.py
     "cpu\vae_enc.onnx.data"      = "$m\phone_cpu\vae_enc.onnx.data"
     "cpu\vae_dec.onnx"           = "$m\phone_cpu\vae_dec.onnx"
     "cpu\vae_dec.onnx.data"      = "$m\phone_cpu\vae_dec.onnx.data"
+    "cpu\restore\nafnet_denoise_1024.onnx" = "$m\restore\nafnet_denoise_1024.onnx"   # export_restore_models.py
 }
 
 function Link($src, $dst) {

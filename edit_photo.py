@@ -8,6 +8,8 @@ Modes:
   enhance     Real-ESRGAN upscale only
   portrait    background lens blur (bokeh) that grows with depth, subject sharp
   motion      motion blur behind a sharp subject: panning streaks or a zoom burst
+  denoise     remove camera noise (NAFNet; NPU, NVIDIA GPU or CPU)
+  lowlight    brighten a dark photo, then denoise it (SGZ curves + NAFNet)
 """
 import argparse
 import os
@@ -30,6 +32,7 @@ except Exception:
 
 import compositing
 import effects
+import restore
 import glow_engine as ge
 
 from glowpaths import APP_DIR as BASE_DIR, MODELS_DIR, TOOLS_DIR   # noqa: E402
@@ -43,7 +46,8 @@ REALESRGAN_EXE = REALESRGAN_DIR / ("realesrgan-ncnn-vulkan.exe" if sys.platform 
 if not REALESRGAN_EXE.exists() and shutil.which("realesrgan-ncnn-vulkan"):   # e.g. a distribution's package
     REALESRGAN_EXE = Path(shutil.which("realesrgan-ncnn-vulkan"))
 
-MODES = ("relight", "new_bg", "relight_bg", "remove_bg", "remove_bg_up", "enhance", "portrait", "motion")
+MODES = ("relight", "new_bg", "relight_bg", "remove_bg", "remove_bg_up", "enhance", "portrait", "motion", "denoise",
+         "lowlight")
 EFFECT_MODES = ("portrait", "motion")   # camera effects on the photo itself: cut-out (+ depth), no generation
 
 # Every core for the CPU parts (ONNX Runtime uses all cores by default), at High process priority.
@@ -195,6 +199,8 @@ NEEDS = {  # what each mode loads before it can start
     "enhance": ("upscaler",),
     "portrait": ("cutout", "depth"),
     "motion": ("cutout",),
+    "denoise": ("denoise",),
+    "lowlight": ("lowlight", "denoise"),
 }
 
 
@@ -213,6 +219,10 @@ def preload(mode: str, max_side: int = 512, image_size=(3072, 4096), cfg: float 
         compositing.estimate_depth(Image.new("RGB", (64, 64)))
     if "upscaler" in needs and not REALESRGAN_EXE.exists():
         raise FileNotFoundError(f"Real-ESRGAN binary not found: {REALESRGAN_EXE}")
+    for kind in ("lowlight", "denoise"):
+        if kind in needs:
+            report("Loading restore model", detail=kind)
+            restore.session(kind)
     report("Ready", 1, 1, mode)
 
 
@@ -229,6 +239,11 @@ def mode_status(mode: str, max_side: int = 512, image_size=(3072, 4096)) -> tupl
         if dev is None:
             return False, "not loaded"
         return True, "ready · NPU" if "NPU" in dev else "ready · CPU"
+    if "denoise" in needs:
+        if "denoise" not in restore._sessions:
+            return False, "not loaded"
+        dev = restore._sessions["denoise"][1]
+        return True, "ready · NPU" if "NPU" in dev else "ready · GPU" if "GPU" in dev else "ready · CPU"
     return True, "ready · GPU" if "upscaler" in needs else "ready"
 
 
@@ -467,6 +482,8 @@ def process_image(
     bokeh: float = 0.5,
     motion_angle: float = 0.0,
     motion_style: str = "pan",
+    restore_strength: float = 1.0,
+    denoise_strength: float = 0.7,
 ) -> str:
     """Runs one image through the chosen mode. Returns the saved path (always at original resolution
     for the lighting modes, scaled for enhance)."""
@@ -478,6 +495,10 @@ def process_image(
 
     if mode == "enhance":
         final = upscale_vulkan_gpu(orig, scale=max(2, scale), model_name=upscale_model)
+    elif mode == "denoise":
+        final = restore.denoise(orig, restore_strength, report=report)
+    elif mode == "lowlight":
+        final = restore.lowlight(orig, restore_strength, denoise_strength, report=report)
     else:
         if alpha_mask is not None:
             print("[Mask] Using the input's transparency as the subject mask")
@@ -503,7 +524,7 @@ def process_image(
                                      bg_image=bg_image, scale=scale, upscale_model=upscale_model, upscale_bg=True,
                                      subject_light=subject_light)
 
-    if alpha_mask is not None and mode in ("relight", "enhance"):
+    if alpha_mask is not None and mode in ("relight", "enhance", "denoise", "lowlight"):
         # Transparent input (e.g. a cut-out): keep it transparent instead of revealing the hidden pixels.
         final = final.convert("RGBA")
         final.putalpha(alpha_mask.convert("L").resize(final.size, Image.LANCZOS))
@@ -536,11 +557,14 @@ def main():
     p.add_argument("--bokeh", type=float, default=0.5, help="portrait: how much bright spots glow into discs, 0..1")
     p.add_argument("--motion-style", choices=list(effects.MOTION_STYLES), default="pan")
     p.add_argument("--motion-angle", type=float, default=0.0, help="motion pan: degrees, 0 = horizontal")
+    p.add_argument("--strength", type=float, default=1.0, help="denoise / lowlight: how much (0..1)")
+    p.add_argument("--denoise", type=float, default=0.7, help="lowlight: denoise after brightening (0 = off)")
     a = p.parse_args()
     process_image(a.input, a.output, mode=a.mode, prompt=a.prompt, negative_prompt=a.neg, light_dir=a.light,
                   steps=a.steps, cfg=a.cfg, max_side=a.max_side, scale=a.scale, upscale_model=a.upscale_model,
                   light_strength=a.light_strength, seed=a.seed, effect_strength=a.effect_strength, bokeh=a.bokeh,
-                  motion_angle=a.motion_angle, motion_style=a.motion_style)
+                  motion_angle=a.motion_angle, motion_style=a.motion_style, restore_strength=a.strength,
+                  denoise_strength=a.denoise)
 
 
 if __name__ == "__main__":
