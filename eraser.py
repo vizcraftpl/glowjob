@@ -37,18 +37,22 @@ def available() -> bool:
 
 def _gpu_session(path: Path):
     import onnxruntime as ort
+    import glow_engine as ge
+    if os.environ.get("GLOWJOB_NO_GPU"):
+        return None
+    nv = ge.gpu_available()   # loads the CUDA / cuDNN DLLs (onnxruntime-gpu) first
     have = ort.get_available_providers()
     so = ort.SessionOptions()
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     tries = []
-    if "TensorrtExecutionProvider" in have:   # NVIDIA: TensorRT engine built once per GPU, cached
+    if nv and "TensorrtExecutionProvider" in have:   # NVIDIA: TensorRT engine built once per GPU, cached
         cache = ERASER_DIR / "trt_cache"
         cache.mkdir(parents=True, exist_ok=True)
         tries.append(([("TensorrtExecutionProvider", {"trt_fp16_enable": True, "trt_engine_cache_enable": True,
                                                        "trt_engine_cache_path": str(cache)}),
-                       "CUDAExecutionProvider", "CPUExecutionProvider"], "NVIDIA GPU (TensorRT)"))
-    if "CUDAExecutionProvider" in have:
-        tries.append((["CUDAExecutionProvider", "CPUExecutionProvider"], "NVIDIA GPU (CUDA)"))
+                       "CUDAExecutionProvider", "CPUExecutionProvider"], f"{ge.gpu_name()} (TensorRT)"))
+    if nv:
+        tries.append((["CUDAExecutionProvider", "CPUExecutionProvider"], f"{ge.gpu_name()} (CUDA)"))
     if "DmlExecutionProvider" in have:
         tries.append((["DmlExecutionProvider", "CPUExecutionProvider"], "GPU (DirectML)"))
     for providers, label in tries:

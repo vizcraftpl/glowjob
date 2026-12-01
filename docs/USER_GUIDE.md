@@ -43,6 +43,8 @@ The mode cards are at the top left:
 | **Cut-out + upscale** | Transparent PNG, upscaled on the GPU. |
 | **Upscale** | Real-ESRGAN on the GPU. |
 | **Eraser** | Paint over things you don't want (a person in the back, a bin, a wire); the AI fills the gap. |
+| **Portrait** | Background lens blur that grows with distance, round bokeh, subject sharp. |
+| **Motion blur** | Panning streaks (any direction) or a zoom burst behind a sharp subject. |
 
 Clicking a card loads that mode's AI models in the background. Each card shows their status (○ not loaded,
 ⏳ loading…, ● ready). **Upscale** is selected at start because it has no AI models to load. The AI-background
@@ -59,6 +61,10 @@ Pick **Eraser**, select a photo and click **✎ Open eraser**. In the eraser win
   output folder; it also shows up as the result in the main window.
 
 Only the painted area changes; every other pixel of the photo stays as it was, at full resolution.
+**Portrait** and **Motion blur** show a **Portrait & motion** card at the top of the settings: **Strength**
+(how blurred / how long the streaks), **Bokeh** (Portrait: how much bright spots glow into discs), **Style**
+(Pan or Zoom burst) and **Direction** (Pan: 0° = horizontal, ±90° = vertical). After a **Preview**, moving a
+slider updates it live. They use the cut-out and depth models the app already has, nothing new to download.
 
 ## 3. Look & light
 
@@ -103,8 +109,9 @@ before it is scaled to photo size.
 .venv\Scripts\python edit_photo.py -i photo.jpg -o out.jpg -m relight_bg -p "golden hour, park" --light left --scale 2
 ```
 
-Modes: `relight`, `new_bg`, `relight_bg`, `remove_bg`, `remove_bg_up`, `enhance`, `erase`. `--help` lists the rest
-(steps, guidance, seed, light strength, maximum size, upscale model).
+Modes: `relight`, `new_bg`, `relight_bg`, `remove_bg`, `remove_bg_up`, `enhance`, `portrait`, `motion`, `erase`.
+`--help` lists the rest (steps, guidance, seed, light strength, maximum size, upscale model, `--effect-strength`,
+`--bokeh`, `--motion-style pan|zoom`, `--motion-angle`).
 
 Eraser: `edit_photo.py -i photo.jpg -o clean.jpg -m erase --mask mask.png` (white in the mask = remove; any size).
 
@@ -116,6 +123,8 @@ Eraser: `edit_photo.py -i photo.jpg -o clean.jpg -m erase --mask mask.png` (whit
 | AI background (IC-Light UNet + VAE) | Hexagon NPU, fixed sizes | CPU (portable models), any size | CPU (portable models), any size |
 | Upscale (Real-ESRGAN) | GPU (Vulkan) | GPU (Vulkan) | GPU or software Vulkan |
 | Eraser (MI-GAN) | Hexagon NPU | CPU | CPU |
+| Depth (Relight, Portrait) | CPU | CPU | CPU |
+| Portrait / Motion blur (lens maths) | CPU | CPU | CPU |
 
 On a PC with an NVIDIA graphics card and `onnxruntime-gpu`, the eraser runs on the card (TensorRT or CUDA).
 
