@@ -228,18 +228,22 @@ def colour_pop(orig: Image.Image, mask: Image.Image, strength: float = 0.6) -> I
 # --------------------------------------------------------------------------- tilt-shift
 def tilt_blur_map(shape, focus_y: float, depth: np.ndarray | None = None) -> np.ndarray:
     """Blur amount 0..1 per pixel for an image of shape (h, w): 0 in a sharp band around focus_y (0 = top,
-    1 = bottom), growing with the distance from the band and, with a depth map, with the depth difference to
-    what is in the band (things at the focus depth stay sharper, nearer and farther things blur)."""
+    1 = bottom), growing with the distance from the band and, past the band, with the depth difference to what is
+    in the band (things at the focus depth stay sharper there, nearer and farther things blur sooner)."""
     h, w = shape
     ys = (np.arange(h, dtype=np.float32) + 0.5) / h
-    v = np.broadcast_to(np.clip((np.abs(ys - focus_y) - 0.07) / 0.38, 0, 1)[:, None], (h, w))
+    off = np.maximum(np.abs(ys - focus_y) - 0.07, 0)              # distance past the band's edge
+    v = np.broadcast_to(np.clip(off / 0.38, 0, 1)[:, None], (h, w))
     if depth is not None:
         row = int(np.clip(focus_y, 0, 1) * (h - 1))
         reach = max(1, h // 25)
         # focus on the nearer content in the band (a subject in front of a wall), not on the wall behind it
         fd = float(np.quantile(depth[max(0, row - reach): row + reach + 1], 0.7))
         spread = max(0.06, float(np.quantile(depth, 0.95) - np.quantile(depth, 0.05)) * 0.45)
-        v = np.maximum(v, np.clip(np.abs(depth - fd) / spread, 0, 1))
+        # the depth term only starts past the band (fully 0.1 beyond it): the band itself always stays sharp,
+        # even on a subject that fills the frame and spans many depths
+        gate = np.clip(off / 0.1, 0, 1)[:, None]
+        v = np.maximum(v, np.clip(np.abs(depth - fd) / spread, 0, 1) * gate)
     return np.ascontiguousarray(v, dtype=np.float32) ** 1.3
 
 
