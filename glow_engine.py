@@ -3,6 +3,7 @@
 Same pipeline as the phone app (glowjob-android Diffusion.kt / ClipTokenizer.kt), so a given seed draws the same
 noise on both. Model sets, best first:
   * Snapdragon NPU programs (models/unet_npu, models/vae_npu): fixed canvases, compiled per chip.
+  * NVIDIA GPU models (models/nvidia, export_nvidia_models.py): fp16 portable set on CUDA (onnxruntime-gpu).
   * Portable models (models/portable, export_portable_models.py): any size, any ONNX Runtime backend.
 """
 from __future__ import annotations
@@ -27,6 +28,7 @@ except Exception:
 from glowpaths import APP_DIR as BASE_DIR, MODELS_DIR   # noqa: E402  (models: repo or user profile)
 ICLIGHT_PATH = MODELS_DIR / "iclight_sd15_fc.safetensors"   # tooling only (sd_torch.py)
 PORTABLE_DIR = MODELS_DIR / "portable"
+NVIDIA_DIR = MODELS_DIR / "nvidia"   # fp16 portable set for the CUDA provider (export_nvidia_models.py)
 UNET_NPU_DIR = MODELS_DIR / "unet_npu"
 VAE_NPU_DIR = MODELS_DIR / "vae_npu"
 SCALING = 0.18215
@@ -232,6 +234,59 @@ def cpu_session(path: Path, threads: int | None = None) -> ort.InferenceSession:
     return ort.InferenceSession(str(path), so, providers=["CPUExecutionProvider"])
 
 
+_gpu = None
+
+
+def gpu_available() -> bool:
+    """An NVIDIA GPU usable by ONNX Runtime's CUDA provider (onnxruntime-gpu; CUDA/cuDNN from pip or the PC)."""
+    global _gpu
+    if _gpu is not None:
+        return _gpu
+    _gpu = False
+    if os.environ.get("GLOWJOB_NO_GPU") or "CUDAExecutionProvider" not in ort.get_available_providers():
+        return _gpu
+    try:
+        if hasattr(ort, "preload_dlls"):   # CUDA / cuDNN DLLs from the nvidia-* pip packages, if installed
+            ort.preload_dlls()
+        _gpu = bool(gpu_name(default=""))
+    except Exception as e:
+        print(f"[CUDA] Not available ({e})")
+    return _gpu
+
+
+_gpu_name = None
+
+
+def gpu_name(default: str = "NVIDIA GPU") -> str:
+    """Name of the first NVIDIA GPU (from the driver's nvidia-smi), `default` if there is none."""
+    global _gpu_name
+    if _gpu_name is None:
+        import subprocess
+        try:
+            out = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True,
+                                 text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            _gpu_name = out.stdout.strip().splitlines()[0].strip() if out.returncode == 0 and out.stdout.strip() else ""
+        except Exception:
+            _gpu_name = ""
+    return _gpu_name or default
+
+
+def gpu_session(path: Path) -> ort.InferenceSession:
+    gpu_available()   # loads the CUDA / cuDNN DLLs first
+    so = ort.SessionOptions()
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    cuda = {"cudnn_conv_algo_search": "HEURISTIC",          # EXHAUSTIVE re-tunes for every new working size
+            "arena_extend_strategy": "kSameAsRequested"}    # 4 GB laptop GPUs: grow only as much as needed
+    s = ort.InferenceSession(str(path), so, providers=[("CUDAExecutionProvider", cuda), "CPUExecutionProvider"])
+    if s.get_providers()[0] != "CUDAExecutionProvider":   # CUDA/cuDNN DLLs missing: ORT fell back to the CPU
+        raise RuntimeError("CUDA provider could not start (CUDA 12 / cuDNN 9 libraries not found)")
+    return s
+
+
+def nvidia_ready() -> bool:
+    return gpu_available() and all((NVIDIA_DIR / f"{p}.onnx").exists() for p in ("unet", "vae_enc", "vae_dec"))
+
+
 def npu_session(path: Path) -> ort.InferenceSession:
     so = ort.SessionOptions()
     so.add_provider_for_devices([qnn_devices()["npu"]], NPU_OPTS)
@@ -294,7 +349,7 @@ class IcLight:
 
     @staticmethod
     def portable_ready() -> bool:
-        return all((PORTABLE_DIR / f).exists() for f in ("unet.onnx", "vae_enc.onnx", "vae_dec.onnx")) \
+        return (nvidia_ready() or all((PORTABLE_DIR / f).exists() for f in ("unet.onnx", "vae_enc.onnx", "vae_dec.onnx"))) \
             and TEXT_ENCODER.exists()
 
     def plan(self, img_w: int, img_h: int, max_side: int) -> tuple[int, int, bool]:
@@ -354,6 +409,13 @@ class IcLight:
                 self.unet = {"key": key, "session": s, "batch": gb, "label": label}
                 return label
             raise RuntimeError(f"No NPU program for {cw}x{ch} could be loaded")
+        if nvidia_ready() and not os.environ.get("GLOWJOB_UNET"):
+            try:
+                s = gpu_session(NVIDIA_DIR / "unet.onnx")
+                self.unet = {"key": key, "session": s, "batch": None, "label": gpu_name()}
+                return self.unet["label"]
+            except Exception as e:
+                print(f"[IC-Light] NVIDIA GPU model could not load ({str(e).splitlines()[0][:120]}) - using the CPU")
         # GLOWJOB_UNET: use another portable UNet file (e.g. the int8 phone model, for testing)
         s = cpu_session(Path(os.environ.get("GLOWJOB_UNET", PORTABLE_DIR / "unet.onnx")))
         self.unet = {"key": key, "session": s, "batch": None, "label": f"CPU ({os.cpu_count()} threads)"}
@@ -363,7 +425,7 @@ class IcLight:
         key = (cw, ch, npu)
         if self.vae.get("key") == key:
             return self.vae["label"]
-        parts, on_npu = {}, []
+        parts, on_npu, on_gpu = {}, [], []
         for part in ("enc", "dec"):
             f = VAE_NPU_DIR / f"vae_{part}_{cw}x{ch}.npu_ctx.onnx"
             if npu and f.exists() and f not in self.failed:
@@ -374,11 +436,22 @@ class IcLight:
                     self.failed.add(f)
                     print(f"[VAE] NPU program {f.name} could not load ({str(e).splitlines()[0][:120]})")
             old = self.vae.get(part)
-            reuse = old is not None and self.vae.get(part + "_portable")
-            parts[part] = old if reuse else cpu_session(PORTABLE_DIR / f"vae_{part}.onnx")
-        label = "NPU" if len(on_npu) == 2 else ("NPU " + on_npu[0] if on_npu else "CPU")
+            if old is not None and self.vae.get(part + "_portable"):   # any-size model: keep it
+                parts[part] = old
+                if self.vae.get(part + "_gpu"):
+                    on_gpu.append(part)
+                continue
+            if nvidia_ready():
+                try:
+                    parts[part] = gpu_session(NVIDIA_DIR / f"vae_{part}.onnx"); on_gpu.append(part)
+                    continue
+                except Exception as e:
+                    print(f"[VAE] NVIDIA GPU model could not load ({str(e).splitlines()[0][:120]}) - using the CPU")
+            parts[part] = cpu_session(PORTABLE_DIR / f"vae_{part}.onnx")
+        label = "NPU" if len(on_npu) == 2 else ("NPU " + on_npu[0] if on_npu else "GPU" if on_gpu else "CPU")
         self.vae = {"key": key, **parts, "label": label,
-                    **{p + "_portable": p not in on_npu for p in ("enc", "dec")}}
+                    **{p + "_portable": p not in on_npu for p in ("enc", "dec")},
+                    **{p + "_gpu": p in on_gpu for p in ("enc", "dec")}}
         return label
 
     def release(self):
