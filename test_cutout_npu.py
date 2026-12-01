@@ -88,9 +88,13 @@ if __name__ == "__main__":
     a.add_argument("photos", nargs="+", type=Path)
     a.add_argument("--ep", choices=("npu", "cuda", "trt", "cpu"), default="npu")
     a.add_argument("--ctx", type=Path, help="use this compiled NPU program")
+    a.add_argument("--model", type=Path, help="NPU/GPU model to test (default models/birefnet-general-lite-npu.onnx),"
+                                              " e.g. the int8 one from quantize_birefnet_npu.py")
     a.add_argument("--strict", action="store_true", help="fail if any node would fall back to the CPU")
     a.add_argument("--no-ref", action="store_true", help="skip the CPU reference")
     args = a.parse_args()
+    if args.model:
+        NPU_MODEL = args.model.resolve()
     OUT.mkdir(parents=True, exist_ok=True)
 
     t = time.time()

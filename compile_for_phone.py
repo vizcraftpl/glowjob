@@ -120,7 +120,11 @@ if __name__ == "__main__":
     a.add_argument("--shared", action="store_true", help="all sizes, weights shared per model (recommended)")
     a.add_argument("--only")
     a.add_argument("--target", choices=sorted(TARGETS), default="motorola")
+    a.add_argument("--cutout-src", type=Path, help="compile the cut-out from this model instead (e.g. the int8 one "
+                                                   "from quantize_birefnet_npu.py); the program keeps its usual name")
     args = a.parse_args()
+    if args.cutout_src:
+        SRC["birefnet-general-lite-npu.onnx"] = args.cutout_src.resolve()
     SOC_NAME, SOC_MODEL, HTP_ARCH = TARGETS[args.target]
     OUT = BASE / "models" / ("pc_npu" if args.target == "x1e" else "phone_npu") / SOC_NAME
     print(f"target {args.target}: {SOC_NAME}, Hexagon v{HTP_ARCH} -> {OUT}", flush=True)
