@@ -52,6 +52,8 @@ if __name__ == "__main__":
     a.add_argument("--act", choices=("u8", "u16"), default="u8", help="activation type (u16 = better quality, slower)")
     a.add_argument("--max", type=int, default=24)
     a.add_argument("--per-tensor", action="store_true", help="uint8 per-tensor weights instead of int8 per-channel")
+    a.add_argument("--ln", choices=("u8", "float"), default="u8",
+                   help="LayerNorm: uint8 gamma (QNN HTP rejects int8 gamma) or left unquantized (fp16 on the NPU)")
     a.add_argument("--method", choices=("minmax", "entropy", "percentile"), default="minmax")
     a.add_argument("--src", type=Path, default=SRC)
     a.add_argument("--out", type=Path)
@@ -60,7 +62,7 @@ if __name__ == "__main__":
     files = sorted(p for p in args.photos.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png"))[:args.max]
     if not files:
         raise SystemExit(f"no photos in {args.photos}")
-    out = args.out or args.src.with_name(f"{args.src.stem}-a{args.act[1:]}w8.onnx")
+    out = args.out or args.src.with_name(f"{args.src.stem}-a{args.act[1:]}w8{'-lnf' if args.ln == 'float' else ''}.onnx")
     pre = out.with_name(out.stem + ".pre.onnx")
     print(f"preprocessing {args.src.name} for QNN ...", flush=True)
     changed = qnn_preprocess_model(str(args.src), str(pre), fuse_layernorm=True)
@@ -72,6 +74,13 @@ if __name__ == "__main__":
     # sampling positions stay 16-bit: 8 bits over -1..1 would be a whole pixel off at 256 px feature maps
     grids = {n.input[1] for n in g.node if n.op_type == "GridSample"}
     overrides = {t: [{"quant_type": QuantType.QUInt16}] for t in grids}
+    # QNN HTP's LayerNorm takes a uint8 gamma only (int8 per-tensor gamma: every Swin LayerNorm rejected, error 3110)
+    lns = [n for n in g.node if n.op_type == "LayerNormalization"]
+    exclude = None
+    if args.ln == "u8":
+        overrides.update({n.input[1]: [{"quant_type": QuantType.QUInt8}] for n in lns})
+    else:
+        exclude = [n.name for n in lns]
     act = QuantType.QUInt16 if args.act == "u16" else QuantType.QUInt8
     method = {"minmax": CalibrationMethod.MinMax, "entropy": CalibrationMethod.Entropy,
               "percentile": CalibrationMethod.Percentile}[args.method]
@@ -81,7 +90,7 @@ if __name__ == "__main__":
           f"{'per-tensor' if args.per_tensor else 'per-channel'}, {args.method}", flush=True)
     cfg = get_qnn_qdq_config(str(model), Photos(files, name), calibrate_method=method, activation_type=act,
                              weight_type=wt, per_channel=not args.per_tensor,
-                             init_overrides=overrides or None)
+                             init_overrides=overrides or None, nodes_to_exclude=exclude)
     quantize(str(model), str(out), cfg)
     pre.unlink(missing_ok=True)
     print(f"wrote {out} ({out.stat().st_size / 2**20:.0f} MB)", flush=True)
