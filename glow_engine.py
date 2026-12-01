@@ -293,6 +293,60 @@ def npu_session(path: Path) -> ort.InferenceSession:
     return ort.InferenceSession(str(path), so)
 
 
+def gpu_providers() -> list:
+    """ONNX Runtime GPU backends in this build, best first: CUDA (NVIDIA, onnxruntime-gpu) and DirectML (any DirectX 12
+    GPU, NVIDIA included, onnxruntime-directml). Empty with the plain CPU build. GLOWJOB_NO_GPU hides them (testing)."""
+    if os.environ.get("GLOWJOB_NO_GPU"):
+        return []
+    avail = ort.get_available_providers()
+    return [p for p in ("CUDAExecutionProvider", "DmlExecutionProvider") if p in avail]
+
+
+def npu_program(src: Path, ctx: Path, dims: dict) -> ort.InferenceSession:
+    """NPU session from a program compiled on this PC: `ctx` (EP context, .npu_ctx.onnx + _qnn.bin). The first call
+    compiles `src` with its free dimensions fixed to `dims` (the NPU needs fixed sizes); later calls just load it.
+    A program that no longer loads (new QNN driver / plugin) is compiled again once. Raises if the NPU can't run it."""
+    dev = qnn_devices()["npu"]
+    from glowpaths import ascii_path   # the QNN plugin can't open programs in non-ASCII paths
+    ctx.parent.mkdir(parents=True, exist_ok=True)   # QNN doesn't create the folder: no program, "Failed to open context cache file"
+    ctx = ascii_path(ctx.parent) / ctx.name
+    binf = ctx.with_name(ctx.name.removesuffix(".onnx") + "_qnn.bin")
+    failed = ctx.with_suffix(".failed")   # a compile that failed with this ONNX Runtime isn't retried on every start
+    if failed.exists() and failed.read_text(encoding="utf-8").split("\n")[0] == ort.__version__:
+        raise RuntimeError(f"{src.name} failed to compile for the NPU before (delete {failed.name} to retry)")
+
+    def load():
+        so = ort.SessionOptions()
+        so.add_provider_for_devices([dev], NPU_OPTS)
+        return ort.InferenceSession(str(ctx), so)
+
+    if ctx.exists() and binf.exists():
+        try:
+            return load()
+        except Exception as e:
+            print(f"[NPU] {ctx.name} no longer loads, compiling again ({str(e).splitlines()[0][:160]})")
+    for f in (ctx, binf):
+        f.unlink(missing_ok=True)
+    so = ort.SessionOptions()
+    for name, size in dims.items():
+        so.add_free_dimension_override_by_name(name, size)
+    so.add_session_config_entry("ep.context_enable", "1")
+    so.add_session_config_entry("ep.context_file_path", str(ctx))
+    so.add_session_config_entry("ep.context_embed_mode", "0")
+    so.add_provider_for_devices([dev], NPU_OPTS)
+    t = time.time()
+    try:
+        ort.InferenceSession(str(src), so)
+        if not (ctx.exists() and binf.exists()):
+            raise RuntimeError(f"compiling {src.name} for the NPU produced no program")
+    except Exception as e:
+        failed.write_text(f"{ort.__version__}\n{e}", encoding="utf-8")
+        raise
+    failed.unlink(missing_ok=True)
+    print(f"[NPU] compiled {src.name} -> {ctx.name} in {time.time() - t:.0f}s")
+    return load()
+
+
 def run(sess: ort.InferenceSession, feed: dict) -> np.ndarray:
     """Runs with each input cast to the dtype the model wants (NPU programs take fp16, portable models fp32)."""
     want = {i.name: (np.float16 if i.type == "tensor(float16)" else None) for i in sess.get_inputs()}
