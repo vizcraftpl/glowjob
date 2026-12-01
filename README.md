@@ -129,7 +129,7 @@ off), else the CPU set.
 ```
 
 Only the NVIDIA display driver is needed on the PC, no CUDA toolkit. Measured on an RTX 3050 Ti Laptop (4 GB):
-0.2 s per step at Detail 512, 2.3 s at 768 (CPU fp32: several seconds per step).
+0.2 s per step at Detail 512, 0.4 s at 768 (CPU fp32: several seconds per step).
 
 ## Phone models and the install package
 
