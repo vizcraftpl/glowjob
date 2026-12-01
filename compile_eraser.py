@@ -7,6 +7,9 @@
 Snapdragon: QNN cross-device prepare on this PC (as compile_for_phone.py), fp16, written as
   models/pc_npu/X1E/eraser/migan_512.npu_ctx.onnx (+ _qnn.bin)          -> PC download npu/X1E/eraser/
   models/phone_npu/<SoC>/eraser/migan_512.npu_ctx.onnx (+ _qnn.bin)     -> phone package npu/<SoC>/eraser/
+NVIDIA needs:  pip install onnxruntime-gpu "tensorrt-cu12-libs==10.*"   (ORT 1.32 wants TensorRT 10, nvinfer_10;
+the plain tensorrt-cu12 package now brings 11, which ORT can't load, and the app then runs on CUDA instead).
+On an RTX 3050 Ti: TensorRT fp16 23 ms, CUDA 77 ms, CPU (i7-12700H) ~385 ms per 512 fill.
 NVIDIA: TensorRT engines are tied to one GPU model and driver, so the app builds and caches its own on first use
 (models/eraser/trt_cache). This target builds that cache here and reports the speed, to check the GPU path.
 """
@@ -67,7 +70,7 @@ def compile_nvidia():
     import eraser
     s = eraser._gpu_session(SRC)
     if s is None:
-        raise SystemExit("No NVIDIA GPU session: pip install onnxruntime-gpu (and tensorrt for the TensorRT path)")
+        raise SystemExit('No NVIDIA GPU session: pip install onnxruntime-gpu (and "tensorrt-cu12-libs==10.*" for TensorRT)')
     bench(s[0], s[1])
     import glow_engine as ge
     bench(ge.cpu_session(SRC), "CPU")

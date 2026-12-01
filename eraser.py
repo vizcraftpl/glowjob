@@ -35,6 +35,24 @@ def available() -> bool:
     return MODEL.exists() or NPU_MODEL.exists()
 
 
+def _tensorrt_dlls() -> bool:
+    """Puts pip's TensorRT libraries (tensorrt-cu12-libs==10.*, which ONNX Runtime 1.32 needs: nvinfer_10) on the DLL
+    search path; ort.preload_dlls() only covers CUDA / cuDNN. False if they are not installed."""
+    import importlib.util
+    spec = importlib.util.find_spec("tensorrt_libs")
+    if not spec or not spec.submodule_search_locations:
+        return False
+    d = list(spec.submodule_search_locations)[0]
+    if hasattr(os, "add_dll_directory"):
+        try:
+            os.add_dll_directory(d)
+        except OSError:
+            pass
+    if d not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+    return True
+
+
 def _gpu_session(path: Path):
     import onnxruntime as ort
     import glow_engine as ge
@@ -46,6 +64,7 @@ def _gpu_session(path: Path):
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     tries = []
     if nv and "TensorrtExecutionProvider" in have:   # NVIDIA: TensorRT engine built once per GPU, cached
+        _tensorrt_dlls()
         cache = ERASER_DIR / "trt_cache"
         cache.mkdir(parents=True, exist_ok=True)
         tries.append(([("TensorrtExecutionProvider", {"trt_fp16_enable": True, "trt_engine_cache_enable": True,
@@ -58,8 +77,13 @@ def _gpu_session(path: Path):
     for providers, label in tries:
         try:
             s = ort.InferenceSession(str(path), so, providers=providers)
-            if s.get_providers()[0] != "CPUExecutionProvider":   # ORT falls back silently when a GPU fails
-                return s, label
+            got = s.get_providers()[0]   # ORT falls back silently when a provider fails: label what really runs
+            if got == "CPUExecutionProvider":
+                continue
+            if got == "CUDAExecutionProvider" and "TensorRT" in label:
+                print("[Eraser] TensorRT could not start (needs tensorrt-cu12-libs==10.*); using CUDA")
+                label = f"{ge.gpu_name()} (CUDA)"
+            return s, label
         except Exception as e:
             print(f"[Eraser] {label} failed: {str(e).splitlines()[0][:160]}")
     return None

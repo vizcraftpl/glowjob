@@ -126,7 +126,7 @@ Eraser: `edit_photo.py -i photo.jpg -o clean.jpg -m erase --mask mask.png` (whit
 | Depth (Relight, Portrait) | CPU | CPU | CPU |
 | Portrait / Motion blur (lens maths) | CPU | CPU | CPU |
 
-On a PC with an NVIDIA graphics card and `onnxruntime-gpu`, the eraser runs on the card (TensorRT or CUDA).
+On a PC with an NVIDIA graphics card and `onnxruntime-gpu`, the eraser runs on the card: CUDA, or TensorRT (about 3x faster, ~25 ms) with `tensorrt-cu12-libs==10.*` installed.
 
 ## Privacy
 
