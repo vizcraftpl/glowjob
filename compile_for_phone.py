@@ -104,7 +104,7 @@ def compile_one(rel: str, src: Path, dev):
     print(f"compiling {rel} ...", flush=True)
     ort.InferenceSession(str(src), so)
     head = binf.read_bytes()[:4_000_000]
-    ok = f"soc_type={SOC_NAME};arch={HTP_ARCH}".encode() in head
+    ok = f";arch={HTP_ARCH}".encode() in head   # the X Elite reports its chip as SC8380XP, not X1E
     print(f"done {rel} in {time.time() - t:.0f}s, {binf.stat().st_size / 2**20:.0f} MB, target ok={ok}", flush=True)
 
 

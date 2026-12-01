@@ -98,6 +98,7 @@ MODE_DEFS = [
     ("remove_bg", "Remove background", "Transparent PNG cut-out"),
     ("remove_bg_up", "Remove background + upscale", "Transparent PNG, upscaled on the GPU"),
     ("enhance", "Upscale only", "Real-ESRGAN on the GPU"),
+    ("erase", "Object eraser", "Paint over what should go; the AI fills the gap (NPU, GPU or CPU)"),
     ("portrait", "Portrait", "Lens blur that grows with distance, round bokeh, subject sharp"),
     ("motion", "Motion blur", "Panning streaks or a zoom burst behind a sharp subject"),
     ("denoise", "Denoise", "Removes camera noise (NAFNet on the NPU, NVIDIA GPU or CPU)"),
@@ -110,7 +111,8 @@ MODE_CARD = {"relight": ("Relight", "New light, same photo"), "new_bg": ("New ba
              "remove_bg": ("Cut-out", "Transparent PNG"), "remove_bg_up": ("Cut-out + upscale", "Transparent, 2-4× bigger"),
              "enhance": ("Upscale", "2-4× bigger, sharper"),
              "portrait": ("Portrait", "Blurred background"), "motion": ("Motion blur", "Pan or zoom burst"),
-             "denoise": ("Denoise", "Clean, grain-free photo"), "lowlight": ("Low-light fix", "Brighter, still clean")}
+             "denoise": ("Denoise", "Clean, grain-free photo"), "lowlight": ("Low-light fix", "Brighter, still clean"),
+             "erase": ("Eraser", "Paint over, AI fills in")}
 DEFAULT_MODE = "enhance"   # nothing to load (Real-ESRGAN is a small GPU program): ready right after start
 GEN_MODES = ("relight", "new_bg", "relight_bg")
 UPSCALE_MODES = ("new_bg", "relight_bg", "enhance", "remove_bg_up")
@@ -131,6 +133,7 @@ STAGE_RANGES = {
     "remove_bg_up": {"Reading image": (0, 3), "Loading cut-out model": (3, 10), "Cutting out subject": (10, 35),
                      "Upscaling on GPU": (35, 85), "Scaling mask": (85, 90), "Saving": (90, 100)},
     "enhance": {"Reading image": (0, 5), "Upscaling on GPU": (5, 95), "Saving": (95, 100)},
+    "erase": {"Reading image": (0, 5), "Loading eraser model": (5, 20), "Erasing": (20, 95), "Saving": (95, 100)},
     "portrait": {"Reading image": (0, 5), "Loading cut-out model": (5, 12), "Cutting out subject": (12, 50),
                  "Estimating depth": (50, 60), "Lens blur": (60, 95), "Saving": (95, 100)},
     "motion": {"Reading image": (0, 5), "Loading cut-out model": (5, 12), "Cutting out subject": (12, 55),
@@ -163,7 +166,7 @@ def available_upscale_models() -> list[str]:
 def output_path_for(src: Path, out_dir: Path, mode: str) -> Path:
     suffix = {"relight": "_relit", "new_bg": "_newbg", "relight_bg": "_relit_newbg", "remove_bg": "_cutout",
               "remove_bg_up": "_cutout_up", "enhance": "_enhanced", "portrait": "_portrait", "motion": "_motion",
-              "denoise": "_denoised", "lowlight": "_brightened"}[mode]
+              "denoise": "_denoised", "lowlight": "_brightened", "erase": "_erased"}[mode]
     keeps_alpha = mode in ("relight", "enhance", "denoise", "lowlight") and src.suffix.lower() == ".png"  # transparent inputs stay PNG
     ext = ".png" if mode in ("remove_bg", "remove_bg_up") or keeps_alpha else ".jpg"
     return out_dir / f"{src.stem}{suffix}{ext}"
@@ -1210,6 +1213,7 @@ class App:
         self._set_scene_enabled(mode in BG_MODES)
         self._bg_text()
         self._apply_specifics()
+        self.run_btn.configure(text="✎  Open eraser" if mode == "erase" else "▶  Process selected")
         sel = [i for i in self.selected_rows() if self.rows[i][0] == "img"]
         if sel:
             self.show_preview(self.rows[sel[-1]][1])
@@ -1450,6 +1454,12 @@ class App:
             self.bar_txt["step"].configure(text="Select one or more images first", foreground=COL_BUSY)
             return
         p = self.params()
+        if p["mode"] == "erase":   # interactive: paint on one photo at a time
+            from eraser_window import EraserWindow
+            src = files[-1]
+            out = Path(self.out_var.get()) / (src.name if src.stem.endswith("_erased") else output_path_for(src, Path("."), "erase").name)
+            EraserWindow(self, src, out, glowjob_ttk.COLORS, self.s)
+            return
         self.prog.update(mode=p["mode"], batch_t0=time.time(), img_n=len(files), img_i=0, img_frac=0.0,
                          done_times=[], indet=False)
         self.last_results.clear()

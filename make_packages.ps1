@@ -27,6 +27,7 @@ $shared = [ordered]@{
     "text_encoder.onnx"             = "$m\phone\text_encoder.onnx"
     "tokenizer\vocab.json"          = "$m\phone\tokenizer\vocab.json"
     "tokenizer\merges.txt"          = "$m\phone\tokenizer\merges.txt"
+    "eraser\migan_512.onnx"         = "$m\phone\eraser\migan_512.onnx"   # object eraser (export_eraser.py)
     "restore\lowlight_curves_256.onnx" = "$m\restore\lowlight_curves_256.onnx"   # export_restore_models.py (tiny)
 }
 $cpuSet = [ordered]@{   # export_phone_cpu_models.py

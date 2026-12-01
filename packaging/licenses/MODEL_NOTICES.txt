@@ -62,6 +62,12 @@ Depth (3-D relight)
                                    onnx-community/depth-anything-v2-small). Licence: Apache-2.0.
                                    (Only the Small model is Apache-2.0; Base and Large are non-commercial.)
 
+Object eraser
+  eraser/migan_512.onnx            MI-GAN 512 (Places2) by Picsart AI Research (Picsart-AI-Research/MI-GAN).
+  npu/<chip>/eraser/*              Licence: MIT. Weights as traced by IOPaint (Sanster/models, Apache-2.0).
+                                   Changes: exported to ONNX with a fixed 512x512 input, graph simplified;
+                                   compiled for the Hexagon NPU (npu/).
+
 Upscaler
   npu/<chip>/realesrgan_x4_256.*   Real-ESRGAN x4plus (xinntao/Real-ESRGAN, RealESRGAN_x4plus.pth).
   cpu/realesrgan_x4_256.onnx       Licence: BSD-3-Clause. Changes: exported to ONNX with a fixed 256x256 tile;
@@ -94,5 +100,6 @@ Licence texts in this folder
   rembg_MIT.txt                      rembg ONNX export
   Depth-Anything-V2_Apache-2.0.txt   Depth Anything V2 Small
   Real-ESRGAN_BSD-3-Clause.txt       Real-ESRGAN
+  MI-GAN_MIT.txt                     MI-GAN object eraser
   NAFNet_MIT.txt                     NAFNet (Denoise)
   SGZ-Low-Light_MIT.txt              Semantic-Guided Zero-Shot low-light enhancement (Low-light fix)

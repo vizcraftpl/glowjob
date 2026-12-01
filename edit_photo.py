@@ -6,6 +6,7 @@ Modes:
   relight_bg  new background + subject relit to match it
   remove_bg   transparent PNG cut-out
   enhance     Real-ESRGAN upscale only
+  erase       object eraser: removes what --mask paints white and fills the gap (MI-GAN, eraser.py)
   portrait    background lens blur (bokeh) that grows with depth, subject sharp
   motion      motion blur behind a sharp subject: panning streaks or a zoom burst
   denoise     remove camera noise (NAFNet; NPU, NVIDIA GPU or CPU)
@@ -31,6 +32,7 @@ except Exception:
     pass
 
 import compositing
+import eraser
 import effects
 import restore
 import glow_engine as ge
@@ -47,7 +49,7 @@ if not REALESRGAN_EXE.exists() and shutil.which("realesrgan-ncnn-vulkan"):   # e
     REALESRGAN_EXE = Path(shutil.which("realesrgan-ncnn-vulkan"))
 
 MODES = ("relight", "new_bg", "relight_bg", "remove_bg", "remove_bg_up", "enhance", "portrait", "motion", "denoise",
-         "lowlight")
+         "lowlight", "erase")
 EFFECT_MODES = ("portrait", "motion")   # camera effects on the photo itself: cut-out (+ depth), no generation
 
 # Every core for the CPU parts (ONNX Runtime uses all cores by default), at High process priority.
@@ -197,6 +199,7 @@ NEEDS = {  # what each mode loads before it can start
     "remove_bg": ("cutout",),
     "remove_bg_up": ("cutout", "upscaler"),
     "enhance": ("upscaler",),
+    "erase": ("eraser",),
     "portrait": ("cutout", "depth"),
     "motion": ("cutout",),
     "denoise": ("denoise",),
@@ -217,6 +220,9 @@ def preload(mode: str, max_side: int = 512, image_size=(3072, 4096), cfg: float 
         first_npu = "npu" in _qnn_devices() and not compositing.DEPTH_NPU.exists()
         report("Loading depth model", detail="preparing it for the NPU, first time only (~1 min)" if first_npu else "")
         compositing.estimate_depth(Image.new("RGB", (64, 64)))
+    if "eraser" in needs:
+        report("Loading eraser model")
+        eraser.session()
     if "upscaler" in needs and not REALESRGAN_EXE.exists():
         raise FileNotFoundError(f"Real-ESRGAN binary not found: {REALESRGAN_EXE}")
     for kind in ("lowlight", "denoise"):
@@ -229,6 +235,10 @@ def preload(mode: str, max_side: int = 512, image_size=(3072, 4096), cfg: float 
 def mode_status(mode: str, max_side: int = 512, image_size=(3072, 4096)) -> tuple[bool, str]:
     """(ready, short label) for a mode, without loading anything."""
     needs = NEEDS[mode]
+    if "eraser" in needs:
+        dev = eraser.device()
+        return dev is not None, ("ready · " + ("NPU" if "NPU" in dev else "CPU" if dev.startswith("CPU") else "GPU")
+                                 if dev else "not loaded")
     if "cutout" in needs and "birefnet" not in _cache:
         return False, "not loaded"
     if "depth" in needs:
@@ -478,6 +488,7 @@ def process_image(
     light_colour: str = "#ffffff",
     bg_image=None,
     subject_light: str = "virtual",
+    erase_mask=None,
     effect_strength: float = 0.6,
     bokeh: float = 0.5,
     motion_angle: float = 0.0,
@@ -495,6 +506,12 @@ def process_image(
 
     if mode == "enhance":
         final = upscale_vulkan_gpu(orig, scale=max(2, scale), model_name=upscale_model)
+    elif mode == "erase":   # erase_mask: a mask image or its path, white = remove
+        if erase_mask is None:
+            raise ValueError("The eraser needs a mask (white = what to remove)")
+        m = erase_mask if isinstance(erase_mask, Image.Image) else Image.open(erase_mask)
+        report("Loading eraser model")
+        final = eraser.erase(orig, m, report=report)
     elif mode == "denoise":
         final = restore.denoise(orig, restore_strength, report=report)
     elif mode == "lowlight":
@@ -524,7 +541,7 @@ def process_image(
                                      bg_image=bg_image, scale=scale, upscale_model=upscale_model, upscale_bg=True,
                                      subject_light=subject_light)
 
-    if alpha_mask is not None and mode in ("relight", "enhance", "denoise", "lowlight"):
+    if alpha_mask is not None and mode in ("relight", "enhance", "denoise", "lowlight", "erase"):
         # Transparent input (e.g. a cut-out): keep it transparent instead of revealing the hidden pixels.
         final = final.convert("RGBA")
         final.putalpha(alpha_mask.convert("L").resize(final.size, Image.LANCZOS))
@@ -557,6 +574,7 @@ def main():
     p.add_argument("--bokeh", type=float, default=0.5, help="portrait: how much bright spots glow into discs, 0..1")
     p.add_argument("--motion-style", choices=list(effects.MOTION_STYLES), default="pan")
     p.add_argument("--motion-angle", type=float, default=0.0, help="motion pan: degrees, 0 = horizontal")
+    p.add_argument("--mask", help="erase mode: mask image, white = what to remove (any size, scaled to the photo)")
     p.add_argument("--strength", type=float, default=1.0, help="denoise / lowlight: how much (0..1)")
     p.add_argument("--denoise", type=float, default=0.7, help="lowlight: denoise after brightening (0 = off)")
     a = p.parse_args()
@@ -564,7 +582,7 @@ def main():
                   steps=a.steps, cfg=a.cfg, max_side=a.max_side, scale=a.scale, upscale_model=a.upscale_model,
                   light_strength=a.light_strength, seed=a.seed, effect_strength=a.effect_strength, bokeh=a.bokeh,
                   motion_angle=a.motion_angle, motion_style=a.motion_style, restore_strength=a.strength,
-                  denoise_strength=a.denoise)
+                  denoise_strength=a.denoise, erase_mask=a.mask)
 
 
 if __name__ == "__main__":
