@@ -7,7 +7,7 @@
 # Usage:  .\build_pc.ps1              build (ARM64, with the Python in .venv)
 #         .\build_pc.ps1 -Release     build + publish as a GitHub release of vizcraftpl/glowjob
 #         .\build_pc.ps1 -Arch x64 -Python <x64 python.exe>
-#                                     Intel/AMD build, AI on the CPU (depth on the GPU with onnxruntime-directml). .github/workflows/windows.yml builds it on
+#                                     Intel/AMD build: AI on a graphics card with 4 GB+ (onnxruntime-directml), else the CPU. .github/workflows/windows.yml builds it on
 #                                     every published release and attaches it to the release.
 # Needs:  Python with the app's packages + pyinstaller; Inno Setup 6 (winget install JRSoftware.InnoSetup)
 #         -Version 1.3.8              name the build after an existing release (default: from the commit count)
@@ -82,7 +82,7 @@ if ($Release) {
     # release is published, and attached to it a few minutes later
     $notes = "## Windows 11`n`n| PC | File |`n|---|---|`n" +
         "| Snapdragon X (ARM64): uses the NPU on Snapdragon X Elite | ``GlowJob-Setup-$version-arm64.exe`` |`n" +
-        "| Intel or AMD (x64): AI on the CPU | ``GlowJob-Setup-$version-x64.exe`` |`n`n" +
+        "| Intel or AMD (x64): AI on the graphics card (4 GB+: NVIDIA, AMD, Intel Arc), else the CPU | ``GlowJob-Setup-$version-x64.exe`` |`n`n" +
         "Not sure which? Settings > System > About > System type. Windows may warn that the app is from an unknown " +
         "publisher (it isn't code-signed yet): click **More info** > **Run anyway**.`n`n" +
         "## Linux (x86_64 and ARM64)`n`n" +

@@ -58,7 +58,7 @@ def _gpu_session(path: Path):
     import glow_engine as ge
     if os.environ.get("GLOWJOB_NO_GPU"):
         return None
-    nv = ge.gpu_available()   # loads the CUDA / cuDNN DLLs (onnxruntime-gpu) first
+    nv = (ge.gpu_device() or {}).get("ep") == "cuda"   # loads the CUDA / cuDNN DLLs (onnxruntime-gpu) first
     have = ort.get_available_providers()
     so = ort.SessionOptions()
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL

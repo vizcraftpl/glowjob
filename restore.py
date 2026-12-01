@@ -73,10 +73,10 @@ def _open(kind: str) -> tuple[ort.InferenceSession, str, int | None]:
     if ge.gpu_available():   # NVIDIA: loads the CUDA / cuDNN libraries, grows GPU memory only as needed
         try:
             s = ge.gpu_session(path)
-            if kind == "denoise":   # a small first run keeps the CUDA arena compact: on a 4 GB card a 1024 px
+            if kind == "denoise" and (ge.gpu_device() or {}).get("ep") != "dml":   # a small first run keeps the CUDA arena compact: on a 4 GB card a 1024 px
                 # first run leaves it near full and every later tile takes ~4x longer (2.8 s instead of 0.7 s)
                 s.run(None, {"image": np.zeros((1, 3, 256, 256), np.float32)})
-            return s, f"NVIDIA GPU ({ge.gpu_name()})", tile
+            return s, f"GPU ({ge.gpu_name()})", tile
         except Exception as e:
             print(f"[Restore] NVIDIA GPU failed for {path.name}: {str(e).splitlines()[0][:160]}")
     for prov, opts, label in _gpu_providers():

@@ -4,8 +4,9 @@ the Android app's model download (same manifest format, resume, SHA-256 checks, 
 manifest.json lists every file with its size, SHA-256 and set:
   shared         cut-out, depth, text encoder, tokenizer, licences - every PC
   npu/<chip>     NPU programs for one Snapdragon X family (X1E = X Elite), unet_npu/ + vae_npu/
+  gpu            AI backgrounds on a discrete GPU (fp16 IC-Light UNet, VAE; DirectML or CUDA), stored as gpu/x
   cpu            AI backgrounds on the CPU (8-bit IC-Light UNet, VAE) for every other PC
-A PC gets the shared files plus its chip's NPU programs, or the CPU set. Server paths: npu/<chip>/x and cpu/x are
+A PC gets the shared files plus its chip's NPU programs, the GPU set or the CPU set. Server paths: npu/<chip>/x and cpu/x are
 stored locally as x, under glowpaths.MODELS_DIR.
 
 Each app release is pinned to one upload (MANIFEST_URL), so later uploads never change what it downloads.
@@ -25,7 +26,7 @@ from pathlib import Path
 from glowpaths import FROZEN, MODELS_DIR
 
 # pinned to one upload of huggingface.co/vizcraft/glowjob-models (pc/): new models = new upload + new commit here
-MANIFEST_URL = "https://huggingface.co/vizcraft/glowjob-models/resolve/855a3a2cd8b4b7b2a580bbc418b28f32656d0e87/pc/manifest.json"
+MANIFEST_URL = "https://huggingface.co/vizcraft/glowjob-models/resolve/07bcbe01a5e35844804466d569985c1dbd63267a/pc/manifest.json"
 LOCAL_MANIFEST = MODELS_DIR / "manifest.json"
 USER_AGENT = "GlowJob-PC"
 
@@ -73,10 +74,22 @@ def parse(text: str) -> list[dict]:
     return [dict(f, sha256=f["sha256"].lower()) for f in json.loads(text)["files"]]
 
 
-def set_for(files: list[dict], chip_: str | None, npu: bool) -> str:
-    """This PC's set: its chip's NPU programs if there are any (and it has a usable NPU), else the CPU set."""
+def has_gpu() -> bool:
+    try:
+        from glow_engine import gpu_available
+        return gpu_available()
+    except Exception as e:
+        print(f"[models] GPU check failed: {e}")
+        return False
+
+
+def set_for(files: list[dict], chip_: str | None, npu: bool, gpu: bool = False) -> str:
+    """This PC's set: its chip's NPU programs if there are any (and it has a usable NPU), else the GPU set (a
+    discrete GPU the engine can use, see glow_engine.gpu_device), else the CPU set."""
     if npu and chip_ and any(f["set"].lower() == f"npu/{chip_}".lower() for f in files):
         return next(f["set"] for f in files if f["set"].lower() == f"npu/{chip_}".lower())
+    if gpu and any(f["set"] == "gpu" for f in files):
+        return "gpu"
     return "cpu"
 
 
@@ -104,7 +117,7 @@ def ready() -> bool:
         files = parse(LOCAL_MANIFEST.read_text(encoding="utf-8"))
     except Exception:
         return False
-    s = set_for(files, chip(), has_npu())
+    s = set_for(files, chip(), has_npu(), has_gpu())
     return all((MODELS_DIR / p).is_file() and (MODELS_DIR / p).stat().st_size == f["size"] for f, p in needed(files, s))
 
 
@@ -158,7 +171,7 @@ class Download:
             with self._get(self.url) as r:
                 text = r.read().decode("utf-8")
             files = parse(text)
-            self.set = set_for(files, chip(), has_npu())
+            self.set = set_for(files, chip(), has_npu(), has_gpu())
             print(f"[models] processor: {cpu_name()!r} -> chip {chip()}, NPU {has_npu()} -> set {self.set}")
             need = needed(files, self.set)
             MODELS_DIR.mkdir(parents=True, exist_ok=True)

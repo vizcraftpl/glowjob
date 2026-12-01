@@ -144,7 +144,10 @@ def segment_subject_npu(image: Image.Image) -> Image.Image:
     print(f"[BiRefNet] Segmenting on {device}...")
     report("Cutting out subject", detail=device)
     try:
-        return _run_birefnet(session, image)
+        out = _run_birefnet(session, image)
+        if device.startswith("GPU") and ge.gpu_tight():   # free the GPU for IC-Light (the mask is cached per file)
+            _cache.pop("birefnet", None)
+        return out
     except Cancelled:
         raise
     except Exception as e:   # an accelerator that loaded but fails at run time: redo on the CPU, stay there
@@ -156,9 +159,16 @@ def segment_subject_npu(image: Image.Image) -> Image.Image:
 
 
 def _cpu_birefnet():
-    if not BIREFNET_PATH.exists():
-        raise FileNotFoundError(f"BiRefNet model not found: {BIREFNET_PATH}")
-    return _onnx_session(BIREFNET_PATH, prefer=("cpu",))
+    # the DeformConv model is ~3x faster on the CPU, but onnxruntime-directml (x64 installer, ORT 1.24) has no CPU
+    # DeformConv kernel: then the GridSample version, which every build runs
+    for path in (BIREFNET_PATH, BIREFNET_NPU_SRC):
+        if not path.exists():
+            continue
+        try:
+            return _onnx_session(path, prefer=("cpu",))
+        except RuntimeError:
+            continue
+    raise FileNotFoundError(f"No BiRefNet model this ONNX Runtime can run: {BIREFNET_PATH}, {BIREFNET_NPU_SRC}")
 
 
 def _npu_birefnet():
@@ -211,7 +221,7 @@ def _nvidia_birefnet():
         except Exception as e:
             print(f"[ONNX] TensorRT failed for {BIREFNET_NPU_SRC.name}: {str(e).splitlines()[0][:200]}")
     try:
-        return ge.gpu_session(BIREFNET_NPU_SRC), f"NVIDIA CUDA ({ge.gpu_name()})"
+        return ge.gpu_session(BIREFNET_NPU_SRC), f"GPU ({ge.gpu_name()})"
     except Exception as e:
         print(f"[ONNX] CUDA failed for {BIREFNET_NPU_SRC.name}: {str(e).splitlines()[0][:200]}")
     return None

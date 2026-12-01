@@ -24,7 +24,7 @@ How to use the PC app: **[User guide](docs/USER_GUIDE.md)**. The phone app has i
    models once (2–3 GB; a broken connection continues where it stopped).
 
 For **Windows 11**. Snapdragon X Elite PCs run the AI backgrounds on the NPU; other Snapdragon X PCs use the CPU
-and can request NPU support from the app. Intel and AMD PCs run the AI on the CPU (slower; upscaling uses the GPU). Uninstall from Windows Settings ›
+and can request NPU support from the app. Intel and AMD PCs run the AI on a graphics card with 4 GB or more of its own memory (NVIDIA, AMD, Intel Arc; DirectML), else on the CPU (slower). Uninstall from Windows Settings ›
 Apps (it offers to remove the downloaded models too).
 
 ## Install (Linux)
@@ -53,7 +53,7 @@ also cmake, g++, libvulkan-dev and glslang-tools, because Real-ESRGAN is compile
 ## Status
 
 Windows on Snapdragon X: NPU for the AI backgrounds, GPU for upscaling. Linux (x86_64, ARM64): CPU for the AI,
-Vulkan for upscaling. From source, NVIDIA GPUs run the AI backgrounds with CUDA (below); in the installer that is planned.
+Vulkan for upscaling. x64 Windows: the AI on graphics cards with 4 GB+ (DirectML; from source also CUDA, below), else the CPU.
 
 ## Run from source
 
@@ -109,7 +109,7 @@ The app looks for its models in `models/` (not in git):
 | `models/depth/onnx/model.onnx` | 3-D relight | Depth Anything V2 Small (onnx-community/depth-anything-v2-small) |
 | `models/eraser/migan_512.onnx` | Object eraser | `export_eraser.py` (MI-GAN, MIT); NPU programs by `compile_eraser.py` |
 | `models/portable/` | AI backgrounds on any CPU, any size | `export_portable_models.py` |
-| `models/nvidia/` | AI backgrounds on NVIDIA GPUs (CUDA), any size | `export_nvidia_models.py` |
+| `models/gpu/` | AI backgrounds on graphics cards (DirectML or CUDA), any size | `export_nvidia_models.py` |
 | `models/unet_npu/`, `models/vae_npu/` | AI backgrounds on the Snapdragon X NPU | `export_unet_onnx.py`, `export_vae_onnx.py`, compiled by `test_unet_npu.py` |
 | `tools/realesrgan/` | Upscaling on the GPU | Real-ESRGAN ncnn Vulkan release, unpacked there |
 
@@ -117,20 +117,26 @@ The export scripts are tooling: they need PyTorch, diffusers and transformers, t
 (`models/iclight_sd15_fc.safetensors` from lllyasviel/ic-light) and Realistic Vision V5.1 (downloaded by
 diffusers). The app itself needs none of them.
 
-## NVIDIA GPUs
+## Graphics cards (GPU set)
 
-`export_nvidia_models.py` turns the portable set into `models/nvidia/`: fp16 (UNet 1.7 GB, fits 4 GB GPUs), fused
-attention, fp32 inputs and outputs. It is plain ONNX, so one set serves every NVIDIA GPU the CUDA provider supports
-(no per-architecture compile). The engine uses it when `onnxruntime-gpu` finds a GPU (`GLOWJOB_NO_GPU=1` turns it
-off), else the CPU set.
+`export_nvidia_models.py` turns the portable set into `models/gpu/` (the `gpu` set of the download): fp16 (UNet 1.7 GB, fits 4 GB GPUs), fused
+attention, fp32 inputs and outputs. It is plain ONNX, so one set serves every GPU (no per-architecture compile).
+The engine (`glow_engine.gpu_device`) uses it with CUDA when `onnxruntime-gpu` finds an NVIDIA GPU, else with
+DirectML (`onnxruntime-directml`, the x64 installer) on the biggest discrete DirectX 12 GPU with 3.5 GB or more.
+`GLOWJOB_NO_GPU=1` turns it off. The download gives such PCs the `gpu` set instead of the CPU set. On GPUs under
+8 GB the cut-out closes after each photo and depth runs on the CPU, so IC-Light has the card to itself.
+
+Upload, from the PC that exported it (keeps every other hosted file):
+`python make_pc_models.py --add-to <MANIFEST_URL>`, then `hf upload vizcraft/glowjob-models dist/GlowJob-pc-models pc`
+and the new commit into `MANIFEST_URL`.
 
 ```
 .venv\Scripts\pip install "onnxruntime-gpu[cuda,cudnn]"   # instead of onnxruntime; CUDA + cuDNN come from pip
 .venv\Scripts\python export_nvidia_models.py               # exports models/portable first if it is missing
 ```
 
-Only the NVIDIA display driver is needed on the PC, no CUDA toolkit. Measured on an RTX 3050 Ti Laptop (4 GB):
-0.2 s per step at Detail 512, 0.4 s at 768 (CPU fp32: several seconds per step).
+Only the display driver is needed on the PC (CUDA: no toolkit, it comes from pip). Measured in the full app on an
+RTX 3050 Ti Laptop (4 GB): CUDA 0.2 s per step at Detail 512, 0.4 s at 768; DirectML 0.4 s and 1.2 s.
 
 ## Phone models and the install package
 

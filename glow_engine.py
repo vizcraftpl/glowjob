@@ -28,7 +28,6 @@ except Exception:
 from glowpaths import APP_DIR as BASE_DIR, MODELS_DIR   # noqa: E402  (models: repo or user profile)
 ICLIGHT_PATH = MODELS_DIR / "iclight_sd15_fc.safetensors"   # tooling only (sd_torch.py)
 PORTABLE_DIR = MODELS_DIR / "portable"
-NVIDIA_DIR = MODELS_DIR / "nvidia"   # fp16 portable set for the CUDA provider (export_nvidia_models.py)
 UNET_NPU_DIR = MODELS_DIR / "unet_npu"
 VAE_NPU_DIR = MODELS_DIR / "vae_npu"
 SCALING = 0.18215
@@ -43,6 +42,10 @@ def _first(*paths: Path) -> Path:
 
 TEXT_ENCODER = _first(PORTABLE_DIR / "text_encoder.onnx", MODELS_DIR / "phone" / "text_encoder.onnx")
 TOKENIZER_DIR = _first(PORTABLE_DIR / "tokenizer", MODELS_DIR / "phone" / "tokenizer")
+# fp16 portable set for GPUs (export_nvidia_models.py): CUDA (onnxruntime-gpu) or DirectML (the x64 installer).
+# models/gpu is the downloaded set; models/nvidia the name older exports used.
+GPU_DIR = _first(MODELS_DIR / "gpu", MODELS_DIR / "nvidia")
+NVIDIA_DIR = GPU_DIR   # old name
 
 
 # =========================================================================== CLIP tokenizer
@@ -237,51 +240,102 @@ def cpu_session(path: Path, threads: int | None = None) -> ort.InferenceSession:
 _gpu = None
 
 
-def gpu_available() -> bool:
-    """An NVIDIA GPU usable by ONNX Runtime's CUDA provider (onnxruntime-gpu; CUDA/cuDNN from pip or the PC)."""
+DML_MIN_MB = 3500   # the fp16 UNet is 1.7 GB; integrated GPUs (shared memory, ~2.6 s/step on Iris Xe) stay off
+
+
+def _nvidia_smi() -> tuple[str, int]:
+    """(name, memory in MB) of the first NVIDIA GPU from the driver's nvidia-smi, ("", 0) without one."""
+    import subprocess
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if out.returncode == 0 and out.stdout.strip():
+            name, mb = out.stdout.strip().splitlines()[0].rsplit(",", 1)
+            return name.strip(), int(float(mb))
+    except Exception:
+        pass
+    return "", 0
+
+
+def _dml_mb(d) -> int:
+    m = re.match(r"(\d+)\s*MB", d.device.metadata.get("DxgiVideoMemory", ""))
+    return int(m.group(1)) if m else 0
+
+
+def gpu_device() -> dict | None:
+    """The GPU the AI models use, or None: {"ep": "cuda"|"dml", "name", "device_id"}.
+    CUDA: an NVIDIA GPU with onnxruntime-gpu (CUDA/cuDNN from pip, or downloaded next to the models).
+    DirectML: the biggest discrete DirectX 12 GPU with at least DML_MIN_MB of its own memory (onnxruntime-directml,
+    the x64 installer): NVIDIA, AMD or Intel Arc. GLOWJOB_NO_GPU=1 hides the GPU (testing)."""
     global _gpu
     if _gpu is not None:
-        return _gpu
-    _gpu = False
-    if os.environ.get("GLOWJOB_NO_GPU") or "CUDAExecutionProvider" not in ort.get_available_providers():
-        return _gpu
-    try:
-        if hasattr(ort, "preload_dlls"):   # CUDA / cuDNN DLLs from the nvidia-* pip packages, if installed
-            ort.preload_dlls()
-        _gpu = bool(gpu_name(default=""))
-    except Exception as e:
-        print(f"[CUDA] Not available ({e})")
-    return _gpu
-
-
-_gpu_name = None
-
-
-def gpu_name(default: str = "NVIDIA GPU") -> str:
-    """Name of the first NVIDIA GPU (from the driver's nvidia-smi), `default` if there is none."""
-    global _gpu_name
-    if _gpu_name is None:
-        import subprocess
+        return _gpu or None
+    _gpu = {}
+    if os.environ.get("GLOWJOB_NO_GPU"):
+        return None
+    avail = ort.get_available_providers()
+    if "CUDAExecutionProvider" in avail:
         try:
-            out = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True,
-                                 text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            _gpu_name = out.stdout.strip().splitlines()[0].strip() if out.returncode == 0 and out.stdout.strip() else ""
-        except Exception:
-            _gpu_name = ""
-    return _gpu_name or default
+            if hasattr(ort, "preload_dlls"):   # CUDA / cuDNN DLLs from the nvidia-* pip packages, if installed
+                ort.preload_dlls()
+            name, mb = _nvidia_smi()
+            if name:
+                _gpu = {"ep": "cuda", "name": name, "device_id": 0, "mb": mb}
+        except Exception as e:
+            print(f"[CUDA] Not available ({e})")
+    if not _gpu and "DmlExecutionProvider" in avail and hasattr(ort, "get_ep_devices"):
+        try:
+            devs = [d for d in ort.get_ep_devices() if d.ep_name == "DmlExecutionProvider"
+                    and d.device.metadata.get("Discrete") == "1" and _dml_mb(d) >= DML_MIN_MB]
+            if devs:
+                d = max(devs, key=_dml_mb)
+                _gpu = {"ep": "dml", "name": d.device.metadata.get("Description", "GPU"),
+                        "device_id": int(d.device.metadata.get("DxgiAdapterNumber", 0)), "mb": _dml_mb(d)}
+        except Exception as e:
+            print(f"[DirectML] Not available ({e})")
+    if _gpu:
+        print(f"[GPU] {_gpu['name']} ({'CUDA' if _gpu['ep'] == 'cuda' else 'DirectML'})")
+    return _gpu or None
+
+
+def gpu_available() -> bool:
+    """A GPU for the AI models (gpu_device)."""
+    return gpu_device() is not None
+
+
+def gpu_tight() -> bool:
+    """A GPU under 8 GB: sessions keep their working memory, and the cut-out's (1024 px) beside IC-Light's overfills
+    a 4 GB card (UNet 0.32 -> 1.1 s/step on DirectML, 0.2 -> 3 s on CUDA). The cut-out is then closed after use and
+    depth runs on the CPU (~0.3 s)."""
+    d = gpu_device()
+    return bool(d) and d.get("mb", 0) < 8000
+
+
+def gpu_name(default: str = "GPU") -> str:
+    d = gpu_device()
+    return d["name"] if d else default
 
 
 def gpu_session(path: Path, warmup: bool = True) -> ort.InferenceSession:
-    gpu_available()   # loads the CUDA / cuDNN DLLs first
+    dev = gpu_device()   # (CUDA: loads the CUDA / cuDNN DLLs first)
+    if dev is None:
+        raise RuntimeError("no GPU for the AI models")
     so = ort.SessionOptions()
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    cuda = {"cudnn_conv_algo_search": "HEURISTIC",          # EXHAUSTIVE re-tunes for every new working size
-            "arena_extend_strategy": "kSameAsRequested"}    # 4 GB laptop GPUs: grow only as much as needed
-    s = ort.InferenceSession(str(path), so, providers=[("CUDAExecutionProvider", cuda), "CPUExecutionProvider"])
-    if s.get_providers()[0] != "CUDAExecutionProvider":   # CUDA/cuDNN DLLs missing: ORT fell back to the CPU
-        raise RuntimeError("CUDA provider could not start (CUDA 12 / cuDNN 9 libraries not found)")
-    if warmup:
-        _warm_up(s)
+    if dev["ep"] == "cuda":
+        ep = ("CUDAExecutionProvider",
+              {"cudnn_conv_algo_search": "HEURISTIC",          # EXHAUSTIVE re-tunes for every new working size
+               "arena_extend_strategy": "kSameAsRequested"})   # 4 GB laptop GPUs: grow only as much as needed
+    else:
+        so.enable_mem_pattern = False   # DirectML needs these two
+        so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        ep = ("DmlExecutionProvider", {"device_id": str(dev["device_id"])})
+    s = ort.InferenceSession(str(path), so, providers=[ep, "CPUExecutionProvider"])
+    if s.get_providers()[0] != ep[0]:   # CUDA/cuDNN DLLs missing: ORT fell back to the CPU
+        raise RuntimeError(f"{ep[0]} could not start (CUDA: CUDA 12 / cuDNN 9 libraries not found)")
+    if warmup and dev["ep"] == "cuda":   # DirectML: a small first run makes every later, bigger one far slower
+        _warm_up(s)                       # (measured: UNet 768 1.1 s -> 59 s per step)
     return s
 
 
@@ -297,11 +351,11 @@ def _warm_up(s: ort.InferenceSession):
     try:
         s.run(None, feed)
     except Exception as e:   # a model with stricter shape rules: no warm-up, still usable
-        print(f"[CUDA] warm-up skipped ({str(e).splitlines()[0][:100]})")
+        print(f"[GPU] warm-up skipped ({str(e).splitlines()[0][:100]})")
 
 
 def nvidia_ready() -> bool:
-    return gpu_available() and all((NVIDIA_DIR / f"{p}.onnx").exists() for p in ("unet", "vae_enc", "vae_dec"))
+    return gpu_available() and all((GPU_DIR / f"{p}.onnx").exists() for p in ("unet", "vae_enc", "vae_dec"))
 
 
 def npu_session(path: Path) -> ort.InferenceSession:
@@ -380,7 +434,8 @@ def run(sess: ort.InferenceSession, feed: dict, release: bool = False) -> np.nda
             _SHRINK = ort.RunOptions()
             _SHRINK.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
         ro = _SHRINK
-    return sess.run(None, feed, ro)[0].astype(np.float32)
+    out = sess.run(None, feed) if ro is None else sess.run(None, feed, ro)
+    return out[0].astype(np.float32)
 
 
 # =========================================================================== IC-Light
@@ -494,11 +549,11 @@ class IcLight:
             raise RuntimeError(f"No NPU program for {cw}x{ch} could be loaded")
         if nvidia_ready() and not os.environ.get("GLOWJOB_UNET"):
             try:
-                s = gpu_session(NVIDIA_DIR / "unet.onnx")
+                s = gpu_session(GPU_DIR / "unet.onnx")
                 self.unet = {"key": key, "session": s, "batch": None, "label": gpu_name()}
                 return self.unet["label"]
             except Exception as e:
-                print(f"[IC-Light] NVIDIA GPU model could not load ({str(e).splitlines()[0][:120]}) - using the CPU")
+                print(f"[IC-Light] GPU model could not load ({str(e).splitlines()[0][:120]}) - using the CPU")
         # GLOWJOB_UNET: use another portable UNet file (e.g. the int8 phone model, for testing)
         s = cpu_session(Path(os.environ.get("GLOWJOB_UNET", PORTABLE_DIR / "unet.onnx")))
         self.unet = {"key": key, "session": s, "batch": None, "label": f"CPU ({os.cpu_count()} threads)"}
@@ -526,10 +581,10 @@ class IcLight:
                 continue
             if nvidia_ready():
                 try:
-                    parts[part] = gpu_session(NVIDIA_DIR / f"vae_{part}.onnx"); on_gpu.append(part)
+                    parts[part] = gpu_session(GPU_DIR / f"vae_{part}.onnx"); on_gpu.append(part)
                     continue
                 except Exception as e:
-                    print(f"[VAE] NVIDIA GPU model could not load ({str(e).splitlines()[0][:120]}) - using the CPU")
+                    print(f"[VAE] GPU model could not load ({str(e).splitlines()[0][:120]}) - using the CPU")
             parts[part] = cpu_session(PORTABLE_DIR / f"vae_{part}.onnx")
         label = "NPU" if len(on_npu) == 2 else ("NPU " + on_npu[0] if on_npu else "GPU" if on_gpu else "CPU")
         self.vae = {"key": key, **parts, "label": label,
