@@ -42,10 +42,17 @@ The mode cards are at the top left:
 | **Cut-out** | Transparent PNG cut-out. |
 | **Cut-out + upscale** | Transparent PNG, upscaled on the GPU. |
 | **Upscale** | Real-ESRGAN on the GPU. |
+| **Portrait** | Background lens blur that grows with distance, round bokeh, subject sharp. |
+| **Motion blur** | Panning streaks (any direction) or a zoom burst behind a sharp subject. |
 
 Clicking a card loads that mode's AI models in the background. Each card shows their status (○ not loaded,
 ⏳ loading…, ● ready). **Upscale** is selected at start because it has no AI models to load. The AI-background
 modes take the longest to load.
+
+**Portrait** and **Motion blur** show a **Portrait & motion** card at the top of the settings: **Strength**
+(how blurred / how long the streaks), **Bokeh** (Portrait: how much bright spots glow into discs), **Style**
+(Pan or Zoom burst) and **Direction** (Pan: 0° = horizontal, ±90° = vertical). After a **Preview**, moving a
+slider updates it live. They use the cut-out and depth models the app already has, nothing new to download.
 
 ## 3. Look & light
 
@@ -90,8 +97,9 @@ before it is scaled to photo size.
 .venv\Scripts\python edit_photo.py -i photo.jpg -o out.jpg -m relight_bg -p "golden hour, park" --light left --scale 2
 ```
 
-Modes: `relight`, `new_bg`, `relight_bg`, `remove_bg`, `remove_bg_up`, `enhance`. `--help` lists the rest
-(steps, guidance, seed, light strength, maximum size, upscale model).
+Modes: `relight`, `new_bg`, `relight_bg`, `remove_bg`, `remove_bg_up`, `enhance`, `portrait`, `motion`. `--help`
+lists the rest (steps, guidance, seed, light strength, maximum size, upscale model, `--effect-strength`, `--bokeh`,
+`--motion-style pan|zoom`, `--motion-angle`).
 
 ## Where things run
 
@@ -100,6 +108,8 @@ Modes: `relight`, `new_bg`, `relight_bg`, `remove_bg`, `remove_bg_up`, `enhance`
 | Cut-out (BiRefNet) | CPU | CPU | CPU |
 | AI background (IC-Light UNet + VAE) | Hexagon NPU, fixed sizes | CPU (portable models), any size | CPU (portable models), any size |
 | Upscale (Real-ESRGAN) | GPU (Vulkan) | GPU (Vulkan) | GPU or software Vulkan |
+| Depth (Relight, Portrait) | CPU | CPU | CPU |
+| Portrait / Motion blur (lens maths) | CPU | CPU | CPU |
 
 ## Privacy
 

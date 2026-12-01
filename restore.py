@@ -45,8 +45,6 @@ def _npu_program(name: str) -> Path | None:
 def _gpu_providers() -> list[tuple[str, dict, str]]:
     have = ort.get_available_providers()
     out = []
-    if "CUDAExecutionProvider" in have and not os.environ.get("GLOWJOB_NO_GPU"):
-        out.append(("CUDAExecutionProvider", {"cudnn_conv_algo_search": "HEURISTIC"}, "NVIDIA GPU"))
     if "DmlExecutionProvider" in have and not os.environ.get("GLOWJOB_NO_GPU"):
         out.append(("DmlExecutionProvider", {}, "GPU (DirectML)"))
     return out
@@ -72,6 +70,11 @@ def _open(kind: str) -> tuple[ort.InferenceSession, str, int | None]:
     if not path.exists():
         raise FileNotFoundError(f"Restore model missing: {path} (run export_restore_models.py)")
     tile = GPU_TILE if kind == "denoise" else None
+    if ge.gpu_available():   # NVIDIA: loads the CUDA / cuDNN libraries, grows GPU memory only as needed
+        try:
+            return ge.gpu_session(path), f"NVIDIA GPU ({ge.gpu_name()})", tile
+        except Exception as e:
+            print(f"[Restore] NVIDIA GPU failed for {path.name}: {str(e).splitlines()[0][:160]}")
     for prov, opts, label in _gpu_providers():
         try:
             so = ort.SessionOptions()

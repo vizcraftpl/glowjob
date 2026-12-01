@@ -53,7 +53,7 @@ also cmake, g++, libvulkan-dev and glslang-tools, because Real-ESRGAN is compile
 ## Status
 
 Windows on Snapdragon X: NPU for the AI backgrounds, GPU for upscaling. Linux (x86_64, ARM64): CPU for the AI,
-Vulkan for upscaling. Intel/AMD Windows PCs and GPU backends for the AI are planned.
+Vulkan for upscaling. From source, NVIDIA GPUs run the AI backgrounds with CUDA (below); in the installer that is planned.
 
 ## Run from source
 
@@ -108,12 +108,28 @@ The app looks for its models in `models/` (not in git):
 | `models/birefnet-general-lite-dc.onnx` | Cut-out | `export_birefnet_lite.py`, or `patch_birefnet_deformconv.py` on rembg's BiRefNet-general-lite |
 | `models/depth/onnx/model.onnx` | 3-D relight | Depth Anything V2 Small (onnx-community/depth-anything-v2-small) |
 | `models/portable/` | AI backgrounds on any CPU, any size | `export_portable_models.py` |
+| `models/nvidia/` | AI backgrounds on NVIDIA GPUs (CUDA), any size | `export_nvidia_models.py` |
 | `models/unet_npu/`, `models/vae_npu/` | AI backgrounds on the Snapdragon X NPU | `export_unet_onnx.py`, `export_vae_onnx.py`, compiled by `test_unet_npu.py` |
 | `tools/realesrgan/` | Upscaling on the GPU | Real-ESRGAN ncnn Vulkan release, unpacked there |
 
 The export scripts are tooling: they need PyTorch, diffusers and transformers, the IC-Light weights
 (`models/iclight_sd15_fc.safetensors` from lllyasviel/ic-light) and Realistic Vision V5.1 (downloaded by
 diffusers). The app itself needs none of them.
+
+## NVIDIA GPUs
+
+`export_nvidia_models.py` turns the portable set into `models/nvidia/`: fp16 (UNet 1.7 GB, fits 4 GB GPUs), fused
+attention, fp32 inputs and outputs. It is plain ONNX, so one set serves every NVIDIA GPU the CUDA provider supports
+(no per-architecture compile). The engine uses it when `onnxruntime-gpu` finds a GPU (`GLOWJOB_NO_GPU=1` turns it
+off), else the CPU set.
+
+```
+.venv\Scripts\pip install "onnxruntime-gpu[cuda,cudnn]"   # instead of onnxruntime; CUDA + cuDNN come from pip
+.venv\Scripts\python export_nvidia_models.py               # exports models/portable first if it is missing
+```
+
+Only the NVIDIA display driver is needed on the PC, no CUDA toolkit. Measured on an RTX 3050 Ti Laptop (4 GB):
+0.2 s per step at Detail 512, 2.3 s at 768 (CPU fp32: several seconds per step).
 
 ## Phone models and the install package
 
@@ -143,7 +159,8 @@ python compile_for_phone.py --target motorola --shared    # NPU programs for one
 ```
 
 `tests/test_engine.py` compares the torch-free engine with diffusers/transformers (needs the tooling packages);
-`tests/test_licences.py` checks the licence texts and terms handling.
+`tests/test_licences.py` checks the licence texts and terms handling; `tests/test_effects.py` checks the Portrait
+and Motion blur effects on a synthetic photo.
 
 ## Licence
 
