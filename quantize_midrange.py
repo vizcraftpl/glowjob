@@ -1,4 +1,4 @@
-"""QDQ (integer) versions of every Hexagon NPU model, for Snapdragon chips whose NPU has no fp16
+﻿"""QDQ (integer) versions of every Hexagon NPU model, for Snapdragon chips whose NPU has no fp16
 (Snapdragon 7 Gen 4 / SM7750, also SM7550, SM7675, SM8635: QNN rejects every fp16 op on them, error 3110).
 
 compile_for_phone.py / compile_eraser.py / compile_restore.py compile these instead of the fp16 sources for the
@@ -236,8 +236,9 @@ class Reader:
 
 
 def qdq(src: Path, out: Path, reader: Reader | None, cache: Path, act: str = "u16", big: bool = False,
-        fp16_names: list[str] | None = None, calibrate_only: bool = False):
-    """A16W8 (or A8W8) QDQ model for QNN HTP. Calibration ranges are cached in `cache` (JSON) and reused."""
+        fp16_names: list[str] | None = None, calibrate_only: bool = False, weights: str = "w8"):
+    """A16W8 (A8W8, A16W16) QDQ model for QNN HTP. Calibration ranges are cached in `cache` (JSON) and reused
+    (they are activation ranges of the float model, so they don't depend on the weight type)."""
     from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
     from onnxruntime.quantization.execution_providers.qnn import get_qnn_qdq_config, qnn_preprocess_model
 
@@ -255,7 +256,8 @@ def qdq(src: Path, out: Path, reader: Reader | None, cache: Path, act: str = "u1
         if n.op_type == "LayerNormalization":   # QNN HTP LayerNorm takes a uint8 gamma only (int8: error 3110)
             overrides[n.input[1]] = [{"quant_type": QuantType.QUInt8}]
     a = QuantType.QUInt16 if act == "u16" else QuantType.QUInt8
-    cfg = get_qnn_qdq_config(str(model), reader, activation_type=a, weight_type=QuantType.QInt8, per_channel=True,
+    w = QuantType.QInt16 if weights == "w16" else QuantType.QInt8
+    cfg = get_qnn_qdq_config(str(model), reader, activation_type=a, weight_type=w, per_channel=True,
                              init_overrides=overrides or None)
     # (the calibrator keeps only per-tensor min/max per run, so even the UNet calibrates in a few GB of memory)
     extra = dict(cfg.extra_options or {})
@@ -389,9 +391,11 @@ def calib_feeds(size: str, key: str, limit: int, f16: bool = False):
 
 
 # --------------------------------------------------------------------------- jobs
+WEIGHTS = {"birefnet": "w16"}   # 8-bit weights: cut-out mask IoU 0.959 (min 0.77) vs fp32; see test_midrange.py
+
 PHOTO_JOBS = {   # name: (fp32 source, output (relative to models/int8), input kind, calibration count)
     "realesrgan": (M / "phone" / "realesrgan_x4_256.onnx", "realesrgan_x4_256.onnx", "realesrgan", 48),
-    "birefnet": (M / "birefnet-general-lite-npu.onnx", "birefnet-general-lite-npu.onnx", "birefnet", 24),
+    "birefnet": (M / "birefnet-general-lite-npu.onnx", "birefnet-general-lite-npu.onnx", "birefnet", 48),
     "migan": (M / "eraser" / "migan_512.onnx", "eraser/migan_512.onnx", "migan", 48),
     "lowlight": (M / "restore" / "lowlight_curves_256.onnx", "restore_npu/lowlight_curves_256.onnx", "lowlight", 48),
     "nafnet": (M / "restore" / "nafnet_denoise_1024.onnx", "restore_npu/nafnet_denoise_1024.onnx", "nafnet", 16),
@@ -410,7 +414,8 @@ def photo_job(name: str, act: str, force: bool, folder: Path | None):
     import onnxruntime as ort
     inp = ort.InferenceSession(str(src), providers=["CPUExecutionProvider"]).get_inputs()[0].name
     files = photos("calib", folder)[:n]
-    qdq(src, out, Reader(lambda: ({inp: x} for x in image_inputs(kind, files)), name), cache, act)
+    qdq(src, out, Reader(lambda: ({inp: x} for x in image_inputs(kind, files)), name), cache, act,
+        weights=WEIGHTS.get(name, "w8"))
 
 
 def family_job(fam: str, act: str, force: bool, limit: int):

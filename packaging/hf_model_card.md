@@ -30,7 +30,8 @@ model release**. To use them, install GlowJob.
 
 Every file is a modified version of the original: converted to ONNX, given fixed input sizes, compressed to 8 bit
 (`cpu/`) or compiled for Qualcomm Hexagon NPUs (`npu/<chip>/`, e.g. `SM8845` = Snapdragon 8 Gen 5,
-`SM8650` = Snapdragon 8 Gen 3). `manifest.json` lists every file with its size and SHA-256 and which chip set it
+`SM8650` = Snapdragon 8 Gen 3, `SM7750` = Snapdragon 7 Gen 4; that one's NPU has no fp16, so its programs are
+compiled from 16-bit-activation / 8-bit-weight quantized models). `manifest.json` lists every file with its size and SHA-256 and which chip set it
 belongs to. Sources, changes and full licence texts: [`LICENSES/`](LICENSES/MODEL_NOTICES.txt).
 
 The root of this repository is the **Android** set. **`pc/`** is the **Windows** set, with its own

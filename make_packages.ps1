@@ -20,6 +20,7 @@ $sdkTools = "C:\Android\Sdk\platform-tools"
 $chipNames = [ordered]@{
     "SM8845" = "Snapdragon 8 Gen 5 (e.g. Motorola Signature)"
     "SM8650" = "Snapdragon 8 Gen 3 (e.g. Samsung Galaxy S24, Z Flip 6)"
+    "SM7750" = "Snapdragon 7 Gen 4 (e.g. OPPO CPH2825)"
 }
 $shared = [ordered]@{
     "birefnet-general-lite-dc.onnx" = "$m\birefnet-general-lite-dc.onnx"
