@@ -42,10 +42,23 @@ The mode cards are at the top left:
 | **Cut-out** | Transparent PNG cut-out. |
 | **Cut-out + upscale** | Transparent PNG, upscaled on the GPU. |
 | **Upscale** | Real-ESRGAN on the GPU. |
+| **Eraser** | Paint over things you don't want (a person in the back, a bin, a wire); the AI fills the gap. |
 
 Clicking a card loads that mode's AI models in the background. Each card shows their status (○ not loaded,
 ⏳ loading…, ● ready). **Upscale** is selected at start because it has no AI models to load. The AI-background
 modes take the longest to load.
+
+### Eraser
+
+Pick **Eraser**, select a photo and click **✎ Open eraser**. In the eraser window:
+
+- **Paint** over what should go with the left mouse button. Cover it fully, with a little margin.
+- **Right mouse** (or Shift + left) un-paints. **Mouse wheel** or **[ ]** changes the brush size.
+- **Erase** fills the painted area (about a second). Paint more and erase again as often as you like.
+- **Undo** (Ctrl+Z) takes back the last stroke, or the last erase. **Save** writes `<name>_erased.jpg` into the
+  output folder; it also shows up as the result in the main window.
+
+Only the painted area changes; every other pixel of the photo stays as it was, at full resolution.
 
 ## 3. Look & light
 
@@ -90,8 +103,10 @@ before it is scaled to photo size.
 .venv\Scripts\python edit_photo.py -i photo.jpg -o out.jpg -m relight_bg -p "golden hour, park" --light left --scale 2
 ```
 
-Modes: `relight`, `new_bg`, `relight_bg`, `remove_bg`, `remove_bg_up`, `enhance`. `--help` lists the rest
+Modes: `relight`, `new_bg`, `relight_bg`, `remove_bg`, `remove_bg_up`, `enhance`, `erase`. `--help` lists the rest
 (steps, guidance, seed, light strength, maximum size, upscale model).
+
+Eraser: `edit_photo.py -i photo.jpg -o clean.jpg -m erase --mask mask.png` (white in the mask = remove; any size).
 
 ## Where things run
 
@@ -100,6 +115,9 @@ Modes: `relight`, `new_bg`, `relight_bg`, `remove_bg`, `remove_bg_up`, `enhance`
 | Cut-out (BiRefNet) | CPU | CPU | CPU |
 | AI background (IC-Light UNet + VAE) | Hexagon NPU, fixed sizes | CPU (portable models), any size | CPU (portable models), any size |
 | Upscale (Real-ESRGAN) | GPU (Vulkan) | GPU (Vulkan) | GPU or software Vulkan |
+| Eraser (MI-GAN) | Hexagon NPU | CPU | CPU |
+
+On a PC with an NVIDIA graphics card and `onnxruntime-gpu`, the eraser runs on the card (TensorRT or CUDA).
 
 ## Privacy
 
