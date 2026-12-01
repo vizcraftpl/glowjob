@@ -253,8 +253,12 @@ def npu_program(src: Path, ctx: Path, dims: dict) -> ort.InferenceSession:
     A program that no longer loads (new QNN driver / plugin) is compiled again once. Raises if the NPU can't run it."""
     dev = qnn_devices()["npu"]
     from glowpaths import ascii_path   # the QNN plugin can't open programs in non-ASCII paths
-    ctx = ascii_path(ctx.parent, create=True) / ctx.name
+    ctx.parent.mkdir(parents=True, exist_ok=True)   # QNN doesn't create the folder: no program, "Failed to open context cache file"
+    ctx = ascii_path(ctx.parent) / ctx.name
     binf = ctx.with_name(ctx.name.removesuffix(".onnx") + "_qnn.bin")
+    failed = ctx.with_suffix(".failed")   # a compile that failed with this ONNX Runtime isn't retried on every start
+    if failed.exists() and failed.read_text(encoding="utf-8").split("\n")[0] == ort.__version__:
+        raise RuntimeError(f"{src.name} failed to compile for the NPU before (delete {failed.name} to retry)")
 
     def load():
         so = ort.SessionOptions()
@@ -276,9 +280,14 @@ def npu_program(src: Path, ctx: Path, dims: dict) -> ort.InferenceSession:
     so.add_session_config_entry("ep.context_embed_mode", "0")
     so.add_provider_for_devices([dev], NPU_OPTS)
     t = time.time()
-    ort.InferenceSession(str(src), so)
-    if not (ctx.exists() and binf.exists()):
-        raise RuntimeError(f"compiling {src.name} for the NPU produced no program")
+    try:
+        ort.InferenceSession(str(src), so)
+        if not (ctx.exists() and binf.exists()):
+            raise RuntimeError(f"compiling {src.name} for the NPU produced no program")
+    except Exception as e:
+        failed.write_text(f"{ort.__version__}\n{e}", encoding="utf-8")
+        raise
+    failed.unlink(missing_ok=True)
     print(f"[NPU] compiled {src.name} -> {ctx.name} in {time.time() - t:.0f}s")
     return load()
 
