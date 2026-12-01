@@ -43,6 +43,11 @@ from glowpaths import APP_DIR as BASE_DIR, MODELS_DIR, TOOLS_DIR   # noqa: E402
 BIREFNET_PATH = MODELS_DIR / "birefnet-general-lite-dc.onnx"
 if not BIREFNET_PATH.exists():
     BIREFNET_PATH = MODELS_DIR / "birefnet-general.onnx"
+# The same model with every DeformConv rewritten as GridSample + 1x1 convs (patch_birefnet_npu.py): runs fully on
+# the Snapdragon NPU (compiled program from compile_for_phone.py --target x1e) and on NVIDIA GPUs (TensorRT/CUDA).
+BIREFNET_NPU_SRC = MODELS_DIR / "birefnet-general-lite-npu.onnx"
+BIREFNET_NPU_CTX = MODELS_DIR / "birefnet-general-lite-npu.npu_ctx.onnx"
+TRT_CACHE_DIR = MODELS_DIR / "trt_cache"
 REALESRGAN_DIR = TOOLS_DIR / "realesrgan"   # Real-ESRGAN ncnn Vulkan: the program and models/
 REALESRGAN_EXE = REALESRGAN_DIR / ("realesrgan-ncnn-vulkan.exe" if sys.platform == "win32" else "realesrgan-ncnn-vulkan")
 if not REALESRGAN_EXE.exists() and shutil.which("realesrgan-ncnn-vulkan"):   # e.g. a distribution's package
@@ -131,23 +136,97 @@ def _onnx_session(model_path: Path, prefer=("npu", "gpu", "cpu")) -> tuple[ort.I
 
 # --------------------------------------------------------------------------- segmentation
 def segment_subject_npu(image: Image.Image) -> Image.Image:
-    """Cuts out the subject using BiRefNet, preferring the Hexagon NPU."""
-    if not BIREFNET_PATH.exists():
-        raise FileNotFoundError(f"BiRefNet model not found: {BIREFNET_PATH}")
-
+    """Cuts out the subject using BiRefNet: Snapdragon NPU, else NVIDIA GPU, else CPU."""
     session, device = _get_birefnet()
     print(f"[BiRefNet] Segmenting on {device}...")
     report("Cutting out subject", detail=device)
-    return _run_birefnet(session, image)
+    try:
+        return _run_birefnet(session, image)
+    except Cancelled:
+        raise
+    except Exception as e:   # an accelerator that loaded but fails at run time: redo on the CPU, stay there
+        if device == "CPU":
+            raise
+        print(f"[BiRefNet] {device} failed ({str(e).splitlines()[0][:200]}), using the CPU")
+        _cache["birefnet"] = _cpu_birefnet()
+        return _run_birefnet(_cache["birefnet"][0], image)
+
+
+def _cpu_birefnet():
+    if not BIREFNET_PATH.exists():
+        raise FileNotFoundError(f"BiRefNet model not found: {BIREFNET_PATH}")
+    return _onnx_session(BIREFNET_PATH, prefer=("cpu",))
+
+
+def _npu_birefnet():
+    """Session on the Hexagon NPU from the compiled program; without one, compiles the source once and keeps
+    the program next to it (developer setup - the downloaded models include the program)."""
+    so = ort.SessionOptions()
+    so.add_session_config_entry("session.disable_cpu_ep_fallback", "1")   # all on the NPU, or not at all
+    src = BIREFNET_NPU_CTX
+    if not BIREFNET_NPU_CTX.exists():
+        src = BIREFNET_NPU_SRC
+        so.add_session_config_entry("ep.context_enable", "1")
+        so.add_session_config_entry("ep.context_file_path", str(BIREFNET_NPU_CTX))
+        so.add_session_config_entry("ep.context_embed_mode", "0")
+    so.add_provider_for_devices([_qnn_devices()["npu"]], {"htp_performance_mode": "burst",
+                                                          "enable_htp_fp16_precision": "1"})
+    return ort.InferenceSession(str(src), sess_options=so), "QNN NPU"
+
+
+def _trt_dlls():
+    """TensorRT 10 DLLs from the tensorrt-cu12-libs pip package, if installed (ORT does not find them itself)."""
+    try:
+        import tensorrt_libs
+        d = Path(tensorrt_libs.__file__).parent
+        if hasattr(os, "add_dll_directory"):
+            os.add_dll_directory(str(d))
+        os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
+        return True
+    except Exception:
+        return False
+
+
+def _nvidia_birefnet():
+    """NVIDIA GPU: CUDA (0.5-0.7 s on an RTX 3050 Ti laptop), or TensorRT fp16 (0.13 s) once its engine is in
+    models/trt_cache. Building that engine takes ~13 min on a laptop GPU, so the app never does it on its own:
+    `python test_cutout_npu.py --ep trt <photo>` builds it once. None without an NVIDIA GPU."""
+    if not BIREFNET_NPU_SRC.exists() or not ge.gpu_available():
+        return None
+    if "TensorrtExecutionProvider" in ort.get_available_providers() and any(TRT_CACHE_DIR.glob("*.engine")) \
+            and _trt_dlls():
+        try:
+            so = ort.SessionOptions()
+            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            trt = {"trt_fp16_enable": True, "trt_engine_cache_enable": True,
+                   "trt_engine_cache_path": str(TRT_CACHE_DIR), "trt_timing_cache_enable": True,
+                   "trt_timing_cache_path": str(TRT_CACHE_DIR)}
+            s = ort.InferenceSession(str(BIREFNET_NPU_SRC), sess_options=so,
+                                     providers=[("TensorrtExecutionProvider", trt), "CUDAExecutionProvider"])
+            if s.get_providers()[0] == "TensorrtExecutionProvider":
+                return s, "NVIDIA TensorRT"
+        except Exception as e:
+            print(f"[ONNX] TensorRT failed for {BIREFNET_NPU_SRC.name}: {str(e).splitlines()[0][:200]}")
+    try:
+        return ge.gpu_session(BIREFNET_NPU_SRC), f"NVIDIA CUDA ({ge.gpu_name()})"
+    except Exception as e:
+        print(f"[ONNX] CUDA failed for {BIREFNET_NPU_SRC.name}: {str(e).splitlines()[0][:200]}")
+    return None
 
 
 def _get_birefnet():
     if "birefnet" not in _cache:
         print("[BiRefNet] Loading...")
         report("Loading cut-out model")
-        # BiRefNet's deformable-conv decoder (GatherND/Floor/Cast...) is not supported by the Hexagon NPU:
-        # QNN splits it into dozens of fragments and compiling takes 20+ min, so it runs on the CPU.
-        _cache["birefnet"] = _onnx_session(BIREFNET_PATH, prefer=("cpu",))
+        got = None
+        # Snapdragon NPU: the compiled program (shipped per chip), or compile the source once and cache it
+        if "npu" in _qnn_devices() and (BIREFNET_NPU_CTX.exists() or BIREFNET_NPU_SRC.exists()):
+            try:
+                got = _npu_birefnet()
+            except Exception as e:
+                print(f"[BiRefNet] NPU not usable ({str(e).splitlines()[0][:200]})")
+        got = got or _nvidia_birefnet() or _cpu_birefnet()
+        _cache["birefnet"] = got
     return _cache["birefnet"]
 
 

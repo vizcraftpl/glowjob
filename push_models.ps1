@@ -36,7 +36,9 @@ $files = [ordered]@{
 }
 
 # NPU models: phone-relative name -> local source model
-$npuModels = [ordered]@{ "realesrgan_x4_256.onnx" = "$m\phone\realesrgan_x4_256.onnx" }
+$npuModels = [ordered]@{ "realesrgan_x4_256.onnx" = "$m\phone\realesrgan_x4_256.onnx"
+               # cut-out on the NPU (patch_birefnet_npu.py); the DeformConv model above stays as the CPU fallback
+               "birefnet-general-lite-npu.onnx" = "$m\birefnet-general-lite-npu.onnx" }
 $sizes = @(@("384x512", ""), @("512x384", ""))
 if ($With768) { $sizes += , @("576x768", "_b1"); $sizes += , @("768x576", "_b1") }
 foreach ($s in $sizes) {

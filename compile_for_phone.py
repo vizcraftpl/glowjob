@@ -10,6 +10,7 @@ Usage:  python compile_for_phone.py --target motorola            (Detail 512 set
         python compile_for_phone.py --target flip6 --with768     (also Detail 768)
         python compile_for_phone.py --only realesrgan_x4_256.onnx
         python compile_for_phone.py --target motorola --shared   (all sizes, one set of weights per model: recommended)
+        python compile_for_phone.py --target x1e --only birefnet-general-lite-npu.onnx   (just the NPU cut-out)
 """
 import argparse
 import os
@@ -27,11 +28,14 @@ TARGETS = {"motorola": ("SM8845", "97", "81"), "flip6": ("SM8650", "57", "75"),
            # Snapdragon X Elite PCs (X1E-xx-xxx = SC8380XP, Hexagon v73), for the PC app. Cross-compiled like the
            # phones: compiling on the NPU itself runs out of NPU memory on the 2nd weight-shared UNet.
            "x1e": ("X1E", "60", "73")}
+LABEL = {"X1E": "SC8380XP"}   # soc_type in a compiled program's label, where it differs from the folder name
 OUT = BASE / "models" / "phone_npu" / "SM8845"
 SOC_NAME, SOC_MODEL, HTP_ARCH = TARGETS["motorola"]
 
 # phone-relative name -> source model on this PC
-SRC = {"realesrgan_x4_256.onnx": BASE / "models" / "phone" / "realesrgan_x4_256.onnx"}
+SRC = {"realesrgan_x4_256.onnx": BASE / "models" / "phone" / "realesrgan_x4_256.onnx",
+       # cut-out with GridSample instead of DeformConv (patch_birefnet_npu.py): runs fully on the NPU
+       "birefnet-general-lite-npu.onnx": BASE / "models" / "birefnet-general-lite-npu.onnx"}
 for s in ("384x512", "512x384"):
     SRC[f"unet_npu/unet_{s}.onnx"] = BASE / "models" / "unet_npu" / f"unet_{s}.onnx"
     SRC[f"vae_npu/vae_enc_{s}.onnx"] = BASE / "models" / "vae_npu" / f"vae_enc_{s}.onnx"
@@ -104,7 +108,8 @@ def compile_one(rel: str, src: Path, dev):
     print(f"compiling {rel} ...", flush=True)
     ort.InferenceSession(str(src), so)
     head = binf.read_bytes()[:4_000_000]
-    ok = f";arch={HTP_ARCH}".encode() in head   # the X Elite reports its chip as SC8380XP, not X1E
+    # the label names the chip by its part number (X1E programs say SC8380XP)
+    ok = f"soc_type={LABEL.get(SOC_NAME, SOC_NAME)};arch={HTP_ARCH}".encode() in head
     print(f"done {rel} in {time.time() - t:.0f}s, {binf.stat().st_size / 2**20:.0f} MB, target ok={ok}", flush=True)
 
 
@@ -126,6 +131,7 @@ if __name__ == "__main__":
     if args.shared:   # every size, weights shared per model family
         if args.target != "x1e":   # the PC app upscales with Real-ESRGAN ncnn on the GPU
             compile_one("realesrgan_x4_256.onnx", SRC["realesrgan_x4_256.onnx"], dev)
+        compile_one("birefnet-general-lite-npu.onnx", SRC["birefnet-general-lite-npu.onnx"], dev)
         allm = sorted({**SRC, **OPTIONAL})
         for prefix in ("vae_npu/vae_enc_", "vae_npu/vae_dec_", "unet_npu/unet_"):
             compile_group([r for r in allm if r.startswith(prefix)], dev)
