@@ -14,6 +14,7 @@ NVIDIA display driver is needed on the PC) and onnx. If models/portable is missi
 (needs torch + diffusers + the IC-Light weights, see export_portable_models.py).
 """
 import argparse
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -59,11 +60,15 @@ def convert(name: str):
         return
     # the converter needs every tensor's type (to put Casts around the ops kept in fp32); in-memory shape inference
     # fails on models over 2 GB, so infer on the files first
+    # works on plain copies: make_packages.ps1 hard-links the portable files into dist/ and phone_cpu/, and onnx
+    # 1.23 refuses external data with several hard links ("potential hardlink attack")
     with tempfile.TemporaryDirectory(dir=SRC) as tmp:
-        inferred = Path(tmp) / f"{name}.onnx"
-        onnx.shape_inference.infer_shapes_path(str(SRC / f"{name}.onnx"), str(inferred))
+        for f in SRC.glob(f"{name}.onnx*"):
+            shutil.copyfile(f, Path(tmp) / f.name)
+        inferred = Path(tmp) / f"{name}.inferred.onnx"
+        onnx.shape_inference.infer_shapes_path(str(Path(tmp) / f"{name}.onnx"), str(inferred))
         m = onnx.load(str(inferred), load_external_data=False)
-    onnx.load_external_data_for_model(m, str(SRC))
+        onnx.load_external_data_for_model(m, tmp)
     m = convert_float_to_float16(m, keep_io_types=True, op_block_list=KEEP_FP32, disable_shape_infer=True)
     onnx.save(m, str(dst), save_as_external_data=True, all_tensors_to_one_file=True,
               location=dst.name + ".data", size_threshold=1024)
