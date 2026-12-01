@@ -52,14 +52,18 @@ def _gpu_providers() -> list[tuple[str, dict, str]]:
 
 def session(kind: str) -> tuple[ort.InferenceSession, str, int | None]:
     """(session, device label, fixed tile or None) for 'denoise' or 'lowlight', cached."""
-    if kind in _sessions:
-        return _sessions[kind]
+    if kind not in _sessions:
+        _sessions[kind] = _open(kind)
+        print(f"[Restore] {kind} on {_sessions[kind][1]}")
+    return _sessions[kind]
+
+
+def _open(kind: str) -> tuple[ort.InferenceSession, str, int | None]:
     npu_name, port_name = (DENOISE_TILE, DENOISE) if kind == "denoise" else (LOWLIGHT, LOWLIGHT)
     prog = _npu_program(npu_name)
     if prog is not None and "npu" in ge.qnn_devices():
         try:
-            _sessions[kind] = (ge.npu_session(prog), "Hexagon NPU", NPU_TILE if kind == "denoise" else None)
-            return _sessions[kind]
+            return ge.npu_session(prog), "Hexagon NPU", NPU_TILE if kind == "denoise" else None
         except Exception as e:
             print(f"[Restore] NPU program {prog.name} could not load ({str(e).splitlines()[0][:120]})")
     path = RESTORE_DIR / port_name
@@ -74,12 +78,10 @@ def session(kind: str) -> tuple[ort.InferenceSession, str, int | None]:
                 so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
             s = ort.InferenceSession(str(path), so, providers=[(prov, opts), "CPUExecutionProvider"])
             if prov in s.get_providers():
-                _sessions[kind] = (s, label, tile)
-                return _sessions[kind]
+                return s, label, tile
         except Exception as e:
             print(f"[Restore] {label} failed for {path.name}: {str(e).splitlines()[0][:160]}")
-    _sessions[kind] = (ge.cpu_session(path), f"CPU ({os.cpu_count()} threads)", tile)
-    return _sessions[kind]
+    return ge.cpu_session(path), f"CPU ({os.cpu_count()} threads)", tile
 
 
 def release():

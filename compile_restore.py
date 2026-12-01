@@ -31,6 +31,8 @@ def main():
     for t in targets:
         cfp.SOC_NAME, cfp.SOC_MODEL, cfp.HTP_ARCH = cfp.TARGETS[t]
         cfp.OUT = cfp.BASE / "models" / ("pc_npu" if t == "x1e" else "phone_npu") / cfp.SOC_NAME
+        if t == "x1e":   # the program's label names the SoC, SC8380XP, not the folder name
+            cfp.SOC_NAME = "SC8380XP"
         print(f"target {t}: {cfp.SOC_NAME}, Hexagon v{cfp.HTP_ARCH} -> {cfp.OUT / 'restore_npu'}", flush=True)
         for m in MODELS:
             cfp.compile_one(f"restore_npu/{m}", SRC / m, dev)
