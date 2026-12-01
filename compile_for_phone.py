@@ -3,9 +3,15 @@
 Targets: motorola (Motorola Signature, Snapdragon 8 Gen 5, SM8845, Hexagon v81)
          flip6    (Samsung Galaxy Z Flip 6, Snapdragon 8 Gen 3 for Galaxy, SM8650, Hexagon v75)
          x1e      (Snapdragon X Elite PCs, X1E-xx-xxx, SC8380XP, Hexagon v73 -> models/pc_npu/X1E)
+         sd7gen4  (Snapdragon 7 Gen 4, e.g. OPPO CPH2825, SM7750, Hexagon v73, int8: see below)
 
 The phone runs out of memory compiling the 1.7 GB UNet itself, so the programs are prepared here with QNN's
 cross-device prepare and copied over. Output: models/phone_npu/<soc>/<same layout as on the phone>.
+
+int8 targets: mid-range Snapdragons (7 Gen 3/4, 7+ Gen 3, 8s Gen 3) have an NPU without fp16 (QNN rejects every
+fp16 op: error 3110). For them the QDQ models from quantize_midrange.py (models/int8/...) are compiled instead, with
+the same file names and inputs/outputs, so the app loads them like the fp16 programs.
+Adding such a chip: one TARGETS line with "int8" (soc_model ids 64 = SM7550, 68 = SM8635, 70 = SM7675).
 Usage:  python compile_for_phone.py --target motorola            (Detail 512 set + upscaler)
         python compile_for_phone.py --target flip6 --with768     (also Detail 768)
         python compile_for_phone.py --only realesrgan_x4_256.onnx
@@ -23,14 +29,51 @@ import onnxruntime_qnn as qnn
 import psutil
 
 BASE = Path(__file__).resolve().parent
-# QNN soc_model ids found by probing (57 = SM8650, 69 = SM8750, 87 = SM8850, 97 = SM8845)
-TARGETS = {"motorola": ("SM8845", "97", "81"), "flip6": ("SM8650", "57", "75"),
+# name -> (SoC folder, QNN soc_model id, Hexagon arch, precision). soc_model ids found by probing (a compiled
+# program's label says soc_type=...;arch=..): 57 = SM8650, 60 = SC8380XP, 69 = SM8750, 86 = SM7750, 87 = SM8850,
+# 97 = SM8845; NPUs without fp16: 64 = SM7550, 68 = SM8635, 70 = SM7675, 86 = SM7750.
+TARGETS = {"motorola": ("SM8845", "97", "81", "fp16"), "flip6": ("SM8650", "57", "75", "fp16"),
            # Snapdragon X Elite PCs (X1E-xx-xxx = SC8380XP, Hexagon v73), for the PC app. Cross-compiled like the
            # phones: compiling on the NPU itself runs out of NPU memory on the 2nd weight-shared UNet.
-           "x1e": ("X1E", "60", "73")}
+           "x1e": ("X1E", "60", "73", "fp16"),
+           "sd7gen4": ("SM7750", "86", "73", "int8")}   # Snapdragon 7 Gen 4 (OPPO CPH2825): no fp16 on its NPU
 LABEL = {"X1E": "SC8380XP"}   # soc_type in a compiled program's label, where it differs from the folder name
+INT8_DIR = BASE / "models" / "int8"   # quantize_midrange.py output, same relative paths as below
 OUT = BASE / "models" / "phone_npu" / "SM8845"
-SOC_NAME, SOC_MODEL, HTP_ARCH = TARGETS["motorola"]
+SOC_NAME, SOC_MODEL, HTP_ARCH, PRECISION = TARGETS["motorola"]
+
+
+def use_target(name: str) -> Path:
+    """Selects a target for compile_group / compile_one (also used by compile_eraser.py, compile_restore.py)."""
+    global SOC_NAME, SOC_MODEL, HTP_ARCH, PRECISION, OUT
+    SOC_NAME, SOC_MODEL, HTP_ARCH, PRECISION = TARGETS[name]
+    OUT = BASE / "models" / ("pc_npu" if name == "x1e" else "phone_npu") / SOC_NAME
+    return OUT
+
+
+def source(rel: str, src: Path) -> Path:
+    """The model to compile for `rel`: the fp16 source, or its QDQ version on int8 targets."""
+    if PRECISION != "int8":
+        return src
+    q = INT8_DIR / rel
+    if not q.exists():
+        raise SystemExit(f"{q} missing: run quantize_midrange.py first")
+    return q
+
+
+def provider_opts() -> dict:
+    o = {**target_opts(), "htp_performance_mode": "burst"}
+    if PRECISION != "int8":   # QDQ models carry their own (integer) precision
+        o["enable_htp_fp16_precision"] = "1"
+    return o
+
+
+def io_types(ctx: Path) -> str:
+    import onnx
+    g = onnx.load(str(ctx)).graph
+    t = {1: "f32", 10: "f16", 2: "u8", 4: "u16", 3: "i8", 5: "i16"}
+    f = lambda vs: ", ".join(f"{v.name}:{t.get(v.type.tensor_type.elem_type, v.type.tensor_type.elem_type)}" for v in vs)
+    return f"in [{f(g.input)}] out [{f(g.output)}]"
 
 # phone-relative name -> source model on this PC
 SRC = {"realesrgan_x4_256.onnx": BASE / "models" / "phone" / "realesrgan_x4_256.onnx",
@@ -76,12 +119,11 @@ def compile_group(rels: list, dev):
         so.add_session_config_entry("ep.share_ep_contexts", "1")
         if i == len(rels) - 1:
             so.add_session_config_entry("ep.stop_share_ep_contexts", "1")   # writes the shared _qnn.bin
-        so.add_provider_for_devices(dev, {**target_opts(), "enable_htp_fp16_precision": "1",
-                                          "htp_performance_mode": "burst", "enable_htp_weight_sharing": "1"})
+        so.add_provider_for_devices(dev, {**provider_opts(), "enable_htp_weight_sharing": "1"})
         t = time.time()
         print(f"compiling {rel} (shared group {i + 1}/{len(rels)}) ...", flush=True)
-        ort.InferenceSession(str({**SRC, **OPTIONAL}[rel]), so)
-        print(f"done {rel} in {time.time() - t:.0f}s", flush=True)
+        ort.InferenceSession(str(source(rel, {**SRC, **OPTIONAL}[rel])), so)
+        print(f"done {rel} in {time.time() - t:.0f}s, {io_types(ctx)}", flush=True)
     head = open(first_bin, "rb").read(4_000_000)
     import re as _re
     lab = _re.search(rb"soc_type=[A-Za-z0-9]+;arch=[0-9]+", head)
@@ -103,14 +145,15 @@ def compile_one(rel: str, src: Path, dev):
     so.add_session_config_entry("ep.context_enable", "1")
     so.add_session_config_entry("ep.context_file_path", str(ctx))
     so.add_session_config_entry("ep.context_embed_mode", "0")
-    so.add_provider_for_devices(dev, {**target_opts(), "enable_htp_fp16_precision": "1", "htp_performance_mode": "burst"})
+    so.add_provider_for_devices(dev, provider_opts())
     t = time.time()
     print(f"compiling {rel} ...", flush=True)
-    ort.InferenceSession(str(src), so)
+    ort.InferenceSession(str(source(rel, src)), so)
     head = binf.read_bytes()[:4_000_000]
     # the label names the chip by its part number (X1E programs say SC8380XP)
     ok = f"soc_type={LABEL.get(SOC_NAME, SOC_NAME)};arch={HTP_ARCH}".encode() in head
-    print(f"done {rel} in {time.time() - t:.0f}s, {binf.stat().st_size / 2**20:.0f} MB, target ok={ok}", flush=True)
+    print(f"done {rel} in {time.time() - t:.0f}s, {binf.stat().st_size / 2**20:.0f} MB, target ok={ok}, "
+          f"{io_types(ctx)}", flush=True)
 
 
 if __name__ == "__main__":
@@ -121,9 +164,8 @@ if __name__ == "__main__":
     a.add_argument("--only")
     a.add_argument("--target", choices=sorted(TARGETS), default="motorola")
     args = a.parse_args()
-    SOC_NAME, SOC_MODEL, HTP_ARCH = TARGETS[args.target]
-    OUT = BASE / "models" / ("pc_npu" if args.target == "x1e" else "phone_npu") / SOC_NAME
-    print(f"target {args.target}: {SOC_NAME}, Hexagon v{HTP_ARCH} -> {OUT}", flush=True)
+    use_target(args.target)
+    print(f"target {args.target}: {SOC_NAME}, Hexagon v{HTP_ARCH}, {PRECISION} -> {OUT}", flush=True)
     ort.set_default_logger_severity(3)
     ort.register_execution_provider_library(qnn.get_ep_name(), qnn.get_library_path())
     dev = [d for d in ort.get_ep_devices() if d.ep_name == "QNNExecutionProvider"
