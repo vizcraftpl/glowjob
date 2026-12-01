@@ -174,17 +174,30 @@ def _npu_birefnet():
     return ort.InferenceSession(str(src), sess_options=so), "QNN NPU"
 
 
+def _trt_dlls():
+    """TensorRT 10 DLLs from the tensorrt-cu12-libs pip package, if installed (ORT does not find them itself)."""
+    try:
+        import tensorrt_libs
+        d = Path(tensorrt_libs.__file__).parent
+        if hasattr(os, "add_dll_directory"):
+            os.add_dll_directory(str(d))
+        os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
+        return True
+    except Exception:
+        return False
+
+
 def _nvidia_birefnet():
-    """TensorRT (fp16, engine cached in models/trt_cache - the first run builds it, ~1-2 min) or CUDA, if this
-    ONNX Runtime has them (onnxruntime-gpu) and there is an NVIDIA GPU. None otherwise."""
-    if os.environ.get("GLOWJOB_NO_GPU") or not BIREFNET_NPU_SRC.exists():
+    """NVIDIA GPU: CUDA (0.5-0.7 s on an RTX 3050 Ti laptop), or TensorRT fp16 (0.13 s) once its engine is in
+    models/trt_cache. Building that engine takes ~13 min on a laptop GPU, so the app never does it on its own:
+    `python test_cutout_npu.py --ep trt <photo>` builds it once. None without an NVIDIA GPU."""
+    if not BIREFNET_NPU_SRC.exists() or not ge.gpu_available():
         return None
-    avail = ort.get_available_providers()
-    so = ort.SessionOptions()
-    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    if "TensorrtExecutionProvider" in avail:
+    if "TensorrtExecutionProvider" in ort.get_available_providers() and any(TRT_CACHE_DIR.glob("*.engine")) \
+            and _trt_dlls():
         try:
-            TRT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            so = ort.SessionOptions()
+            so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
             trt = {"trt_fp16_enable": True, "trt_engine_cache_enable": True,
                    "trt_engine_cache_path": str(TRT_CACHE_DIR), "trt_timing_cache_enable": True,
                    "trt_timing_cache_path": str(TRT_CACHE_DIR)}
@@ -194,14 +207,10 @@ def _nvidia_birefnet():
                 return s, "NVIDIA TensorRT"
         except Exception as e:
             print(f"[ONNX] TensorRT failed for {BIREFNET_NPU_SRC.name}: {str(e).splitlines()[0][:200]}")
-    if "CUDAExecutionProvider" in avail:
-        try:
-            s = ort.InferenceSession(str(BIREFNET_NPU_SRC), sess_options=so,
-                                     providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
-            if s.get_providers()[0] == "CUDAExecutionProvider":
-                return s, "NVIDIA CUDA"
-        except Exception as e:
-            print(f"[ONNX] CUDA failed for {BIREFNET_NPU_SRC.name}: {str(e).splitlines()[0][:200]}")
+    try:
+        return ge.gpu_session(BIREFNET_NPU_SRC), f"NVIDIA CUDA ({ge.gpu_name()})"
+    except Exception as e:
+        print(f"[ONNX] CUDA failed for {BIREFNET_NPU_SRC.name}: {str(e).splitlines()[0][:200]}")
     return None
 
 

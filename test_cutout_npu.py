@@ -2,7 +2,8 @@
 
   python test_cutout_npu.py photo1.jpg photo2.jpg ...            QNN NPU (compiles + caches the program first)
   python test_cutout_npu.py --ep cuda photo.jpg                  NVIDIA, CUDA
-  python test_cutout_npu.py --ep trt photo.jpg                   NVIDIA, TensorRT (engine cached in models/trt_cache)
+  python test_cutout_npu.py --ep trt photo.jpg                   NVIDIA, TensorRT: builds the engine into models/trt_cache
+                                                                 (~13 min once); the app then uses it instead of CUDA
   python test_cutout_npu.py --ctx models/pc_npu/X1E/birefnet-general-lite-npu.npu_ctx.onnx photo.jpg
 
 Reference: birefnet-general-lite-dc.onnx on the CPU. Prints per photo: time, mean |diff|, IoU of the >0.5 masks.
@@ -55,8 +56,15 @@ def session(ep: str, ctx: Path | None, strict: bool):
             src = model
         so.add_provider_for_devices(dev, {"htp_performance_mode": "burst", "enable_htp_fp16_precision": "1"})
         return ort.InferenceSession(str(src), so)
+    if ep in ("cuda", "trt"):   # load the CUDA / cuDNN (and TensorRT) DLLs, or ORT silently runs on the CPU
+        import edit_photo
+        import glow_engine
+        if not glow_engine.gpu_available():
+            raise SystemExit("no usable NVIDIA GPU (onnxruntime-gpu + CUDA 12 / cuDNN 9 needed)")
+        if ep == "trt" and not edit_photo._trt_dlls():
+            raise SystemExit("TensorRT 10 libraries not found (pip install tensorrt-cu12-libs)")
     if ep == "cuda":
-        return ort.InferenceSession(str(NPU_MODEL), so, providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+        return glow_engine.gpu_session(NPU_MODEL)
     if ep == "trt":
         cache = BASE / "models" / "trt_cache"
         cache.mkdir(parents=True, exist_ok=True)
@@ -88,6 +96,8 @@ if __name__ == "__main__":
     t = time.time()
     s = session(args.ep, args.ctx, args.strict)
     print(f"RESULT {args.ep} session ready in {time.time() - t:.0f}s, providers {s.get_providers()}", flush=True)
+    if args.ep in ("cuda", "trt") and s.get_providers()[0] not in ("CUDAExecutionProvider", "TensorrtExecutionProvider"):
+        raise SystemExit("ran on the CPU, not the GPU")
     ref = None if args.no_ref else ort.InferenceSession(str(CPU_MODEL), providers=["CPUExecutionProvider"])
     for p in args.photos:
         img = Image.open(p)
