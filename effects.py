@@ -4,6 +4,9 @@
   round discs, the subject stays sharp.
 - motion(): a panning shot (background streaks along a direction) or a zoom burst (streaks out of the
   subject's centre), the subject stays sharp.
+- colour_pop(): the subject keeps its colour, the background turns black-and-white.
+- tilt_shift(): the miniature-world look: a sharp band at a chosen height, blur growing with distance from the
+  band and from the focus depth (depth map), richer colour and contrast. No cut-out needed.
 
 Blurs run in linear light at a working size (long side WORK_SIDE) and are only used where the photo is blurred,
 so in-focus areas keep their full-resolution detail. The subject is pasted back with compositing.composite_clean
@@ -116,6 +119,21 @@ def _finish(orig: Image.Image, blurred_lin: np.ndarray, sharp_w: np.ndarray, mas
     return cp.composite_clean(orig, orig, bg, mask, clean_plate=False)
 
 
+def _lens_blur(plate: np.ndarray, R: np.ndarray, max_r: float, bokeh: float) -> np.ndarray:
+    """Variable round-aperture blur, radius R (px) per pixel: disc blurs at radii 0 .. max_r, each pixel blended
+    from the two layers whose radii bracket its own."""
+    src = _bloom(plate, bokeh)
+    radii = [0.0] + list(np.geomspace(1.0, max(1.5, max_r), 6))
+    layers = [plate] + [_unbloom(_convolve(src, disc_kernel(r)), bokeh) for r in radii[1:]]
+    out = np.zeros_like(src)
+    for i in range(len(radii) - 1):
+        r0, r1 = radii[i], radii[i + 1]
+        t = np.clip((R - r0) / (r1 - r0), 0, 1)
+        sel = ((R >= r0) & (R < r1)) | ((i == len(radii) - 2) & (R >= r1))
+        out = np.where(sel[..., None], layers[i] * (1 - t[..., None]) + layers[i + 1] * t[..., None], out)
+    return out
+
+
 # --------------------------------------------------------------------------- portrait (bokeh)
 def blur_radius_map(depth: np.ndarray, alpha: np.ndarray, max_radius: float, focus: float | None = None
                     ) -> np.ndarray:
@@ -145,15 +163,7 @@ def portrait(orig: Image.Image, mask: Image.Image, depth: np.ndarray | None, str
     R = blur_radius_map(dep, alpha, max_r)
 
     plate = _clean_plate(lin, alpha)
-    src = _bloom(plate, bokeh)
-    radii = [0.0] + list(np.geomspace(1.0, max(1.5, max_r), 6))
-    layers = [plate] + [_unbloom(_convolve(src, disc_kernel(r)), bokeh) for r in radii[1:]]
-    out = np.zeros_like(src)
-    for i in range(len(radii) - 1):   # blend the two layers whose radii bracket each pixel's radius
-        r0, r1 = radii[i], radii[i + 1]
-        t = np.clip((R - r0) / (r1 - r0), 0, 1)
-        sel = ((R >= r0) & (R < r1)) | ((i == len(radii) - 2) & (R >= r1))
-        out = np.where(sel[..., None], layers[i] * (1 - t[..., None]) + layers[i + 1] * t[..., None], out)
+    out = _lens_blur(plate, R, max_r, bokeh)
     sharp = np.clip(1 - R / 1.5, 0, 1)   # under ~1.5 px of blur: keep the full-size original
     return _finish(orig, out, sharp, mask)
 
@@ -198,3 +208,63 @@ def motion(orig: Image.Image, mask: Image.Image, strength: float = 0.6, angle: f
         out = _convolve(src, line_kernel(max(ws) * (0.01 + 0.11 * k), angle))
     out = _unbloom(out, 0.35)
     return _finish(orig, out, np.zeros(alpha.shape, np.float32), mask)
+
+
+# --------------------------------------------------------------------------- colour pop
+def colour_pop(orig: Image.Image, mask: Image.Image, strength: float = 0.6) -> Image.Image:
+    """Subject in colour, background black-and-white. strength 0..1: up to 0.6 the background loses its colour
+    gradually (0.6 = fully grey); above that it is also dimmed (up to 25 %) so the subject stands out more."""
+    k = float(np.clip(strength, 0, 1))
+    grey = min(1.0, k / 0.6)
+    dim = 1 - 0.25 * max(0.0, (k - 0.6) / 0.4)
+    lin = cp.to_linear(np.asarray(orig.convert("RGB"), dtype=np.float32))
+    a = np.asarray(mask.convert("L").resize(orig.size, Image.LANCZOS), dtype=np.float32)[..., None] / 255.0
+    y = cp.luminance(lin)[..., None]
+    bg = (lin * (1 - grey) + y * grey) * dim
+    out = lin * a + bg * (1 - a)       # the cut-out's soft edge blends colour into grey (hair stays natural)
+    return Image.fromarray(np.clip(cp.to_srgb(out) + 0.5, 0, 255).astype(np.uint8), mode="RGB")
+
+
+# --------------------------------------------------------------------------- tilt-shift
+def tilt_blur_map(shape, focus_y: float, depth: np.ndarray | None = None) -> np.ndarray:
+    """Blur amount 0..1 per pixel for an image of shape (h, w): 0 in a sharp band around focus_y (0 = top,
+    1 = bottom), growing with the distance from the band and, past the band, with the depth difference to what is
+    in the band (things at the focus depth stay sharper there, nearer and farther things blur sooner)."""
+    h, w = shape
+    ys = (np.arange(h, dtype=np.float32) + 0.5) / h
+    off = np.maximum(np.abs(ys - focus_y) - 0.07, 0)              # distance past the band's edge
+    v = np.broadcast_to(np.clip(off / 0.38, 0, 1)[:, None], (h, w))
+    if depth is not None:
+        row = int(np.clip(focus_y, 0, 1) * (h - 1))
+        reach = max(1, h // 25)
+        # focus on the nearer content in the band (a subject in front of a wall), not on the wall behind it
+        fd = float(np.quantile(depth[max(0, row - reach): row + reach + 1], 0.7))
+        spread = max(0.06, float(np.quantile(depth, 0.95) - np.quantile(depth, 0.05)) * 0.45)
+        # the depth term only starts past the band (fully 0.1 beyond it): the band itself always stays sharp,
+        # even on a subject that fills the frame and spans many depths
+        gate = np.clip(off / 0.1, 0, 1)[:, None]
+        v = np.maximum(v, np.clip(np.abs(depth - fd) / spread, 0, 1) * gate)
+    return np.ascontiguousarray(v, dtype=np.float32) ** 1.3
+
+
+def tilt_shift(orig: Image.Image, depth: np.ndarray | None, strength: float = 0.6, focus_y: float = 0.6
+               ) -> Image.Image:
+    """Tilt-shift miniature: sharp band at focus_y (0 = top, 1 = bottom), lens blur growing away from it (and
+    with depth), punchier colour. strength 0..1 (blur and colour). Without a depth map: band only."""
+    k = float(np.clip(strength, 0, 1))
+    ws = _work_size(orig.size)
+    lin = cp.to_linear(np.asarray(orig.convert("RGB").resize(ws, Image.LANCZOS), dtype=np.float32))
+    dep = None if depth is None else _resize_f(depth, ws)
+    max_r = max(ws) * 0.02 * (0.2 + 1.4 * k)
+    R = tilt_blur_map((ws[1], ws[0]), float(np.clip(focus_y, 0, 1)), dep) * max_r
+    out = _lens_blur(lin, R, max_r, 0.3)
+    size = orig.size
+    o = np.asarray(orig.convert("RGB"), dtype=np.float32)
+    bl = cp.to_srgb(np.clip(_resize_f(out, size), 0, None))
+    s = np.clip(_resize_f(np.clip(1 - R / 1.5, 0, 1), size, Image.BILINEAR), 0, 1)[..., None]
+    img = o * s + bl * (1 - s)
+    # miniature look: richer colour and a little more contrast (toy-like, brightly lit)
+    sat, con = 1 + 0.45 * k, 1 + 0.18 * k
+    y = (img * np.array([0.2126, 0.7152, 0.0722], np.float32)).sum(-1, keepdims=True)
+    img = 127.5 + (y + (img - y) * sat - 127.5) * con
+    return Image.fromarray(np.clip(img + 0.5, 0, 255).astype(np.uint8), mode="RGB")

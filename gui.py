@@ -101,6 +101,8 @@ MODE_DEFS = [
     ("erase", "Object eraser", "Paint over what should go; the AI fills the gap (NPU, GPU or CPU)"),
     ("portrait", "Portrait", "Lens blur that grows with distance, round bokeh, subject sharp"),
     ("motion", "Motion blur", "Panning streaks or a zoom burst behind a sharp subject"),
+    ("colourpop", "Colour pop", "Subject stays in colour, the background turns black-and-white"),
+    ("tiltshift", "Tilt-shift", "Miniature look: sharp band, blur above and below that follows depth"),
     ("denoise", "Denoise", "Removes camera noise (NAFNet on the NPU, NVIDIA GPU or CPU)"),
     ("lowlight", "Low-light fix", "Brightens a dark photo, then removes the noise that brings out"),
 ]
@@ -111,12 +113,14 @@ MODE_CARD = {"relight": ("Relight", "New light, same photo"), "new_bg": ("New ba
              "remove_bg": ("Cut-out", "Transparent PNG"), "remove_bg_up": ("Cut-out + upscale", "Transparent, 2-4× bigger"),
              "enhance": ("Upscale", "2-4× bigger, sharper"),
              "portrait": ("Portrait", "Blurred background"), "motion": ("Motion blur", "Pan or zoom burst"),
+             "colourpop": ("Colour pop", "Subject in colour"),
+             "tiltshift": ("Tilt-shift", "Miniature-world look"),
              "denoise": ("Denoise", "Clean, grain-free photo"), "lowlight": ("Low-light fix", "Brighter, still clean"),
              "erase": ("Eraser", "Paint over, AI fills in")}
 DEFAULT_MODE = "enhance"   # nothing to load (Real-ESRGAN is a small GPU program): ready right after start
 GEN_MODES = ("relight", "new_bg", "relight_bg")
 UPSCALE_MODES = ("new_bg", "relight_bg", "enhance", "remove_bg_up")
-EFFECT_MODES = ("portrait", "motion")   # camera effects: cut-out (+ depth), instant, live preview
+EFFECT_MODES = ("portrait", "motion", "colourpop", "tiltshift")   # camera effects: instant, live preview
 
 # Share of one image's time (%) that each pipeline stage covers, per mode (drives the "Image" bar).
 _GEN = {"Reading image": (0, 2), "Loading cut-out model": (2, 5), "Cutting out subject": (5, 12),
@@ -138,6 +142,10 @@ STAGE_RANGES = {
                  "Estimating depth": (50, 60), "Lens blur": (60, 95), "Saving": (95, 100)},
     "motion": {"Reading image": (0, 5), "Loading cut-out model": (5, 12), "Cutting out subject": (12, 55),
                "Motion blur": (55, 95), "Saving": (95, 100)},
+    "colourpop": {"Reading image": (0, 5), "Loading cut-out model": (5, 15), "Cutting out subject": (15, 80),
+                  "Colour pop": (80, 95), "Saving": (95, 100)},
+    "tiltshift": {"Reading image": (0, 5), "Loading depth model": (5, 15), "Estimating depth": (15, 30),
+                  "Tilt-shift blur": (30, 95), "Saving": (95, 100)},
     "denoise": {"Reading image": (0, 5), "Loading restore model": (5, 10), "Denoising": (10, 95), "Saving": (95, 100)},
     "lowlight": {"Reading image": (0, 5), "Loading restore model": (5, 10), "Brightening": (10, 20),
                  "Denoising": (20, 95), "Saving": (95, 100)},
@@ -166,6 +174,7 @@ def available_upscale_models() -> list[str]:
 def output_path_for(src: Path, out_dir: Path, mode: str) -> Path:
     suffix = {"relight": "_relit", "new_bg": "_newbg", "relight_bg": "_relit_newbg", "remove_bg": "_cutout",
               "remove_bg_up": "_cutout_up", "enhance": "_enhanced", "portrait": "_portrait", "motion": "_motion",
+              "colourpop": "_colourpop", "tiltshift": "_tiltshift",
               "denoise": "_denoised", "lowlight": "_brightened", "erase": "_erased"}[mode]
     keeps_alpha = mode in ("relight", "enhance", "denoise", "lowlight") and src.suffix.lower() == ".png"  # transparent inputs stay PNG
     ext = ".png" if mode in ("remove_bg", "remove_bg_up") or keeps_alpha else ".jpg"
@@ -771,8 +780,9 @@ class App:
         return outer
 
     def _build_effect_card(self, col):
-        """Portrait / Motion blur settings: shown only while one of those modes is picked (row 0, on top)."""
-        ec = self._card(col, "Portrait & motion")
+        """Portrait / Motion blur / Colour pop / Tilt-shift settings: shown only while one of those modes is picked
+        (row 0, on top)."""
+        ec = self._card(col, "Effect")
         ec.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         ec.columnconfigure(1, weight=1)
         self.effect_card = ec
@@ -780,12 +790,15 @@ class App:
         self.bokeh_var = tk.DoubleVar(value=0.5)
         self.motion_style_var = tk.StringVar(value="pan")
         self.motion_angle_var = tk.DoubleVar(value=0.0)
+        self.tilt_focus_var = tk.DoubleVar(value=0.6)
 
         ttk.Label(ec, text="Strength").grid(row=0, column=0, sticky="w")
         self.fx_strength_scale = ttk.Scale(ec, from_=0.0, to=1.0, variable=self.fx_strength_var, orient="horizontal")
         self.fx_strength_scale.grid(row=0, column=1, columnspan=2, sticky="ew", padx=(6, 0))
         Tooltip(self.fx_strength_scale, "Portrait: how blurred the background gets (like a wider aperture).\n"
-                                        "Motion: how long the streaks are.")
+                                        "Motion: how long the streaks are.\n"
+                                        "Colour pop: how grey the background gets (past the middle it also dims).\n"
+                                        "Tilt-shift: how blurred and how toy-like the colours get.")
         self.bokeh_lbl = ttk.Label(ec, text="Bokeh")
         self.bokeh_lbl.grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.bokeh_scale = ttk.Scale(ec, from_=0.0, to=1.0, variable=self.bokeh_var, orient="horizontal")
@@ -813,10 +826,16 @@ class App:
         self.angle_txt.grid(row=1, column=5, sticky="e", padx=(6, 0), pady=(6, 0))
         Tooltip(self.angle_scale, "Direction of the streaks: 0° = horizontal, ±90° = vertical")
 
+        self.tilt_lbl = ttk.Label(ec, text="Focus height")
+        self.tilt_lbl.grid(row=4, column=0, sticky="w", pady=(6, 0))
+        self.tilt_scale = ttk.Scale(ec, from_=0.0, to=1.0, variable=self.tilt_focus_var, orient="horizontal")
+        self.tilt_scale.grid(row=4, column=1, columnspan=2, sticky="ew", padx=(6, 0), pady=(6, 0))
+        Tooltip(self.tilt_scale, "Where the sharp band sits: left = top of the photo, right = bottom")
+
         self.fx_preview_btn = ttk.Button(ec, text=sym("👁  ") + "Preview", command=lambda: self.preview(1))
-        self.fx_preview_btn.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(10, 0))
+        self.fx_preview_btn.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(10, 0))
         Tooltip(self.fx_preview_btn, "Quick preview of the selected photo; moving a slider afterwards updates it live")
-        for v in (self.fx_strength_var, self.bokeh_var, self.motion_angle_var):
+        for v in (self.fx_strength_var, self.bokeh_var, self.motion_angle_var, self.tilt_focus_var):
             v.trace_add("write", lambda *_: self._on_effect())
         self._angle_text()
         ec.grid_remove()
@@ -1236,14 +1255,11 @@ class App:
         for w in (self.fx_strength_scale, self.fx_preview_btn):
             self._set_state(w, fx and idle)
         self._set_state(self.bokeh_scale, mode == "portrait" and idle)
-        if mode == "portrait":
-            self.bokeh_lbl.grid()
-            self.bokeh_scale.grid()
-            self.motion_row.grid_remove()
-        else:
-            self.bokeh_lbl.grid_remove()
-            self.bokeh_scale.grid_remove()
-            self.motion_row.grid()
+        for ws, on in (((self.bokeh_lbl, self.bokeh_scale), mode == "portrait"), ((self.motion_row,), mode == "motion"),
+                       ((self.tilt_lbl, self.tilt_scale), mode == "tiltshift")):
+            for w in ws:
+                w.grid() if on else w.grid_remove()
+        self._set_state(self.tilt_scale, mode == "tiltshift" and idle)
         for w in (self.style_pan, self.style_zoom):
             self._set_state(w, mode == "motion" and idle)
         self._set_state(self.angle_scale, mode == "motion" and not zoom and idle)
@@ -1424,6 +1440,7 @@ class App:
             subject_light=self.subject_light_var.get(),
             effect_strength=round(float(self.fx_strength_var.get()), 2), bokeh=round(float(self.bokeh_var.get()), 2),
             motion_style=self.motion_style_var.get(), motion_angle=round(float(self.motion_angle_var.get())),
+            tilt_focus=round(float(self.tilt_focus_var.get()), 2),
             bg_image=self.bg_image_var.get() if self.mode_var.get() in BG_MODES and self.bg_image_var.get() else None,
         )
 

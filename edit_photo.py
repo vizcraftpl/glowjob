@@ -8,6 +8,8 @@ Modes:
   enhance     Real-ESRGAN upscale only
   erase       object eraser: removes what --mask paints white and fills the gap (MI-GAN, eraser.py)
   portrait    background lens blur (bokeh) that grows with depth, subject sharp
+  colourpop   subject in colour, background black-and-white
+  tiltshift   miniature look: sharp band, depth-based blur above and below, richer colour
   motion      motion blur behind a sharp subject: panning streaks or a zoom burst
   denoise     remove camera noise (NAFNet; NPU, NVIDIA GPU or CPU)
   lowlight    brighten a dark photo, then denoise it (SGZ curves + NAFNet)
@@ -53,9 +55,10 @@ REALESRGAN_EXE = REALESRGAN_DIR / ("realesrgan-ncnn-vulkan.exe" if sys.platform 
 if not REALESRGAN_EXE.exists() and shutil.which("realesrgan-ncnn-vulkan"):   # e.g. a distribution's package
     REALESRGAN_EXE = Path(shutil.which("realesrgan-ncnn-vulkan"))
 
-MODES = ("relight", "new_bg", "relight_bg", "remove_bg", "remove_bg_up", "enhance", "portrait", "motion", "denoise",
+MODES = ("relight", "new_bg", "relight_bg", "remove_bg", "remove_bg_up", "enhance", "portrait", "motion", "colourpop", "tiltshift", "denoise",
          "lowlight", "erase")
-EFFECT_MODES = ("portrait", "motion")   # camera effects on the photo itself: cut-out (+ depth), no generation
+EFFECT_MODES = ("portrait", "motion", "colourpop", "tiltshift")   # camera effects on the photo itself, no generation
+NO_MASK_MODES = ("tiltshift",)   # effect modes that need no cut-out
 
 # Every core for the CPU parts (ONNX Runtime uses all cores by default), at High process priority.
 try:
@@ -281,6 +284,8 @@ NEEDS = {  # what each mode loads before it can start
     "erase": ("eraser",),
     "portrait": ("cutout", "depth"),
     "motion": ("cutout",),
+    "colourpop": ("cutout",),
+    "tiltshift": ("depth",),
     "denoise": ("denoise",),
     "lowlight": ("lowlight", "denoise"),
 }
@@ -502,12 +507,20 @@ def _render_lighting(input_path, orig: Image.Image, mask: Image.Image, mode: str
 
 
 def _render_effect(input_path, orig: Image.Image, mask: Image.Image, mode: str, *, effect_strength: float,
-                   bokeh: float, motion_angle: float, motion_style: str) -> Image.Image:
-    """Portrait (depth-based lens blur) and Motion (pan / zoom burst) on the photo itself."""
+                   bokeh: float, motion_angle: float, motion_style: str, tilt_focus: float = 0.6) -> Image.Image:
+    """Portrait (depth-based lens blur), Motion (pan / zoom burst), Colour pop and Tilt-shift on the photo itself.
+    mask is None for Tilt-shift (no cut-out)."""
     if mode == "portrait":
         depth = depth_for(input_path, orig)
         report("Lens blur", detail="portrait")
         return effects.portrait(orig, mask, depth, effect_strength, bokeh)
+    if mode == "tiltshift":
+        depth = depth_for(input_path, orig)
+        report("Tilt-shift blur", detail="miniature")
+        return effects.tilt_shift(orig, depth, effect_strength, tilt_focus)
+    if mode == "colourpop":
+        report("Colour pop")
+        return effects.colour_pop(orig, mask, effect_strength)
     report("Motion blur", detail=motion_style)
     return effects.motion(orig, mask, effect_strength, motion_angle, motion_style)
 
@@ -516,7 +529,7 @@ def render_previews(input_path, mode: str, seeds, prompt: str, negative_prompt: 
                     max_side: int = 768, light_strength: float = 0.8, steps: int = 10, softness: float = 0.5,
                     light_colour: str = "#ffffff", bg_image=None, subject_light: str = "virtual",
                     effect_strength: float = 0.6, bokeh: float = 0.5, motion_angle: float = 0.0,
-                    motion_style: str = "pan", **_ignored) -> list:
+                    motion_style: str = "pan", tilt_focus: float = 0.6, **_ignored) -> list:
     """Fast look-ahead for the lighting modes on a ~1024 px copy, nothing saved. Generated backgrounds use the
     final's size and seed (so the composition matches) with fewer steps; Relight and own-picture modes are
     already fast and identical to the final."""
@@ -526,7 +539,10 @@ def render_previews(input_path, mode: str, seeds, prompt: str, negative_prompt: 
     orig, alpha = _load_input(input_path)
     small = orig.copy()
     small.thumbnail((1024, 1024), Image.LANCZOS)
-    mask = alpha.resize(small.size, Image.LANCZOS) if alpha is not None else mask_for(input_path, small)
+    if mode in NO_MASK_MODES:
+        mask = None
+    else:
+        mask = alpha.resize(small.size, Image.LANCZOS) if alpha is not None else mask_for(input_path, small)
     if mode == "relight" or bg_image or mode in EFFECT_MODES:
         seeds = seeds[:1]  # deterministic - variations would all be identical
     out = []
@@ -534,7 +550,7 @@ def render_previews(input_path, mode: str, seeds, prompt: str, negative_prompt: 
         report("Preview", i, len(seeds), f"variation {seed}")
         if mode in EFFECT_MODES:
             out.append(_render_effect(input_path, small, mask, mode, effect_strength=effect_strength, bokeh=bokeh,
-                                      motion_angle=motion_angle, motion_style=motion_style))
+                                      motion_angle=motion_angle, motion_style=motion_style, tilt_focus=tilt_focus))
             continue
         img = _render_lighting(input_path, small, mask, mode, prompt=prompt, negative_prompt=negative_prompt,
                                light_dir=light_dir, steps=steps, cfg=cfg, max_side=max_side, seed=seed,
@@ -572,6 +588,7 @@ def process_image(
     bokeh: float = 0.5,
     motion_angle: float = 0.0,
     motion_style: str = "pan",
+    tilt_focus: float = 0.6,
     restore_strength: float = 1.0,
     denoise_strength: float = 0.7,
 ) -> str:
@@ -595,6 +612,9 @@ def process_image(
         final = restore.denoise(orig, restore_strength, report=report)
     elif mode == "lowlight":
         final = restore.lowlight(orig, restore_strength, denoise_strength, report=report)
+    elif mode in NO_MASK_MODES:
+        final = _render_effect(input_path, orig, None, mode, effect_strength=effect_strength, bokeh=bokeh,
+                               motion_angle=motion_angle, motion_style=motion_style, tilt_focus=tilt_focus)
     else:
         if alpha_mask is not None:
             print("[Mask] Using the input's transparency as the subject mask")
@@ -612,7 +632,7 @@ def process_image(
             out_path = str(Path(out_path).with_suffix(".png"))
         elif mode in EFFECT_MODES:
             final = _render_effect(input_path, orig, mask, mode, effect_strength=effect_strength, bokeh=bokeh,
-                                   motion_angle=motion_angle, motion_style=motion_style)
+                                   motion_angle=motion_angle, motion_style=motion_style, tilt_focus=tilt_focus)
         else:
             final = _render_lighting(input_path, orig, mask, mode, prompt=prompt, negative_prompt=negative_prompt,
                                      light_dir=light_dir, steps=steps, cfg=cfg, max_side=max_side, seed=seed,
@@ -649,10 +669,12 @@ def main():
     p.add_argument("--light-strength", type=float, default=0.8, help="0 = original light, 1 = full relight")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--effect-strength", type=float, default=0.6,
-                   help="portrait: blur amount (aperture); motion: streak length. 0..1")
+                   help="portrait / tiltshift: blur amount; motion: streak length; colourpop: how grey the "
+                        "background gets (0.6 = fully grey, more also dims it). 0..1")
     p.add_argument("--bokeh", type=float, default=0.5, help="portrait: how much bright spots glow into discs, 0..1")
     p.add_argument("--motion-style", choices=list(effects.MOTION_STYLES), default="pan")
     p.add_argument("--motion-angle", type=float, default=0.0, help="motion pan: degrees, 0 = horizontal")
+    p.add_argument("--tilt-focus", type=float, default=0.6, help="tiltshift: height of the sharp band, 0 = top, 1 = bottom")
     p.add_argument("--mask", help="erase mode: mask image, white = what to remove (any size, scaled to the photo)")
     p.add_argument("--strength", type=float, default=1.0, help="denoise / lowlight: how much (0..1)")
     p.add_argument("--denoise", type=float, default=0.7, help="lowlight: denoise after brightening (0 = off)")
@@ -660,7 +682,7 @@ def main():
     process_image(a.input, a.output, mode=a.mode, prompt=a.prompt, negative_prompt=a.neg, light_dir=a.light,
                   steps=a.steps, cfg=a.cfg, max_side=a.max_side, scale=a.scale, upscale_model=a.upscale_model,
                   light_strength=a.light_strength, seed=a.seed, effect_strength=a.effect_strength, bokeh=a.bokeh,
-                  motion_angle=a.motion_angle, motion_style=a.motion_style, restore_strength=a.strength,
+                  motion_angle=a.motion_angle, motion_style=a.motion_style, tilt_focus=a.tilt_focus, restore_strength=a.strength,
                   denoise_strength=a.denoise, erase_mask=a.mask)
 
 
