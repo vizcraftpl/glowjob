@@ -4,6 +4,10 @@ name: Linux packages
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Only rewrite this release's Linux install notes (e.g. v1.3.13); empty = just build"
+        required: false
   release:
     types: [published]
 
@@ -20,6 +24,7 @@ jobs:
             arch: x86_64
           - runner: ubuntu-22.04-arm
             arch: aarch64
+    if: inputs.tag == ''
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -102,3 +107,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ github.event.release.tag_name }}" dist/linux/* --clobber
+
+  # Every release's notes get the full Linux download + install commands (packaging/linux/release_notes.sh),
+  # replacing the short "## Linux" table that build_pc.ps1 writes.
+  release-notes:
+    needs: build
+    if: always() && (github.event_name == 'release' || inputs.tag != '')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put the Linux install commands into the release notes
+        run: |
+          bash packaging/linux/release_notes.sh "${TAG#v}" > linux.md
+          gh release view "$TAG" --json body --jq .body > body.md
+          python3 - <<'PY'
+          body = open("body.md", encoding="utf-8").read().rstrip("\n")
+          linux = open("linux.md", encoding="utf-8").read().rstrip("\n")
+          start = body.find("## Linux")
+          if start < 0:
+              body = body + "\n\n" + linux
+          else:
+              end = body.find("\nOn first start", start)
+              body = body[:start] + linux + ("\n" + body[end:] if end >= 0 else "")
+          open("body.md", "w", encoding="utf-8").write(body + "\n")
+          PY
+          gh release edit "$TAG" --notes-file body.md
