@@ -162,8 +162,8 @@ python compile_eraser.py                      # its NPU programs: X Elite PC, 8 
 ```
 
 `tests/test_engine.py` compares the torch-free engine with diffusers/transformers (needs the tooling packages);
-`tests/test_licences.py` checks the licence texts and terms handling; `tests/test_effects.py` checks the Portrait
-and Motion blur effects on a synthetic photo.
+`tests/test_licences.py` checks the licence texts and terms handling; `tests/test_effects.py` checks the Portrait,
+Motion blur, Colour pop and Tilt-shift effects on a synthetic photo.
 
 ## Licence
 
