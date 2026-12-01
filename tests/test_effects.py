@@ -111,6 +111,13 @@ def test_tilt_shift_band_sharp_edges_blurred():
 
 def test_tilt_blur_map_follows_depth():
     depth = np.full((100, 100), 0.5, np.float32)
-    depth[45:55, :20] = 0.95             # something much closer inside the focus band
+    depth[45:55, :10] = 0.95             # something small and much closer inside the focus band
     b = effects.tilt_blur_map((100, 100), 0.5, depth)
-    assert b[50, 75] == 0 and b[50, 10] > 0.5 and b[2, 75] > 0.5
+    assert b[50, 75] == 0 and b[50, 5] > 0.5 and b[2, 75] > 0.5
+
+
+def test_tilt_keeps_a_subject_in_the_band_sharp():
+    depth = np.full((100, 100), 0.03, np.float32)      # wall behind
+    depth[40:80, 30:70] = 0.24                          # car in front, 40 % of the band's width
+    b = effects.tilt_blur_map((100, 100), 0.6, depth)
+    assert b[60, 50] == 0                                # the car stays sharp

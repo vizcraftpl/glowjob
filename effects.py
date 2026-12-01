@@ -236,7 +236,8 @@ def tilt_blur_map(shape, focus_y: float, depth: np.ndarray | None = None) -> np.
     if depth is not None:
         row = int(np.clip(focus_y, 0, 1) * (h - 1))
         reach = max(1, h // 25)
-        fd = float(np.median(depth[max(0, row - reach): row + reach + 1]))
+        # focus on the nearer content in the band (a subject in front of a wall), not on the wall behind it
+        fd = float(np.quantile(depth[max(0, row - reach): row + reach + 1], 0.7))
         spread = max(0.06, float(np.quantile(depth, 0.95) - np.quantile(depth, 0.05)) * 0.45)
         v = np.maximum(v, np.clip(np.abs(depth - fd) / spread, 0, 1))
     return np.ascontiguousarray(v, dtype=np.float32) ** 1.3
