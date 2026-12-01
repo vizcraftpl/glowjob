@@ -147,6 +147,11 @@ class Rewriter:
 
 
 def patch(m) -> int:
+    # birefnet-general-lite-dc.onnx still has its five 1x1 deformable convs (aspp1) spelled out as GatherND
+    # chains, which QNN rejects: turn them into DeformConv first, then everything below rewrites them too
+    import patch_birefnet_deformconv
+    if any(n.op_type == "GatherND" for n in m.graph.node):
+        print(f"{patch_birefnet_deformconv.patch(m, only_aspp_deforms=False)} more deformable convs -> DeformConv")
     fix_input(m)
     shapes = _shapes(m)
     rw = Rewriter(m)

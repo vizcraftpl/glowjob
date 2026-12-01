@@ -28,6 +28,7 @@ TARGETS = {"motorola": ("SM8845", "97", "81"), "flip6": ("SM8650", "57", "75"),
            # Snapdragon X Elite PCs (X1E-xx-xxx = SC8380XP, Hexagon v73), for the PC app. Cross-compiled like the
            # phones: compiling on the NPU itself runs out of NPU memory on the 2nd weight-shared UNet.
            "x1e": ("X1E", "60", "73")}
+LABEL = {"X1E": "SC8380XP"}   # soc_type in a compiled program's label, where it differs from the folder name
 OUT = BASE / "models" / "phone_npu" / "SM8845"
 SOC_NAME, SOC_MODEL, HTP_ARCH = TARGETS["motorola"]
 
@@ -107,7 +108,8 @@ def compile_one(rel: str, src: Path, dev):
     print(f"compiling {rel} ...", flush=True)
     ort.InferenceSession(str(src), so)
     head = binf.read_bytes()[:4_000_000]
-    ok = f"soc_type={SOC_NAME};arch={HTP_ARCH}".encode() in head
+    # the label names the chip by its part number (X1E programs say SC8380XP)
+    ok = f"soc_type={LABEL.get(SOC_NAME, SOC_NAME)};arch={HTP_ARCH}".encode() in head
     print(f"done {rel} in {time.time() - t:.0f}s, {binf.stat().st_size / 2**20:.0f} MB, target ok={ok}", flush=True)
 
 
