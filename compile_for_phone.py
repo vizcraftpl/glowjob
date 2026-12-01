@@ -10,6 +10,7 @@ Usage:  python compile_for_phone.py --target motorola            (Detail 512 set
         python compile_for_phone.py --target flip6 --with768     (also Detail 768)
         python compile_for_phone.py --only realesrgan_x4_256.onnx
         python compile_for_phone.py --target motorola --shared   (all sizes, one set of weights per model: recommended)
+        python compile_for_phone.py --target x1e --only birefnet-general-lite-npu.onnx   (just the NPU cut-out)
 """
 import argparse
 import os
@@ -31,7 +32,9 @@ OUT = BASE / "models" / "phone_npu" / "SM8845"
 SOC_NAME, SOC_MODEL, HTP_ARCH = TARGETS["motorola"]
 
 # phone-relative name -> source model on this PC
-SRC = {"realesrgan_x4_256.onnx": BASE / "models" / "phone" / "realesrgan_x4_256.onnx"}
+SRC = {"realesrgan_x4_256.onnx": BASE / "models" / "phone" / "realesrgan_x4_256.onnx",
+       # cut-out with GridSample instead of DeformConv (patch_birefnet_npu.py): runs fully on the NPU
+       "birefnet-general-lite-npu.onnx": BASE / "models" / "birefnet-general-lite-npu.onnx"}
 for s in ("384x512", "512x384"):
     SRC[f"unet_npu/unet_{s}.onnx"] = BASE / "models" / "unet_npu" / f"unet_{s}.onnx"
     SRC[f"vae_npu/vae_enc_{s}.onnx"] = BASE / "models" / "vae_npu" / f"vae_enc_{s}.onnx"
@@ -126,6 +129,7 @@ if __name__ == "__main__":
     if args.shared:   # every size, weights shared per model family
         if args.target != "x1e":   # the PC app upscales with Real-ESRGAN ncnn on the GPU
             compile_one("realesrgan_x4_256.onnx", SRC["realesrgan_x4_256.onnx"], dev)
+        compile_one("birefnet-general-lite-npu.onnx", SRC["birefnet-general-lite-npu.onnx"], dev)
         allm = sorted({**SRC, **OPTIONAL})
         for prefix in ("vae_npu/vae_enc_", "vae_npu/vae_dec_", "unet_npu/unet_"):
             compile_group([r for r in allm if r.startswith(prefix)], dev)
