@@ -1,8 +1,8 @@
 """Photo restore modes: Denoise (NAFNet-SIDD) and Low-light fix (SGZ curves, then Denoise).
 
 Where each model runs, best first:
-  * Snapdragon NPU: compiled programs in models/restore_npu/ (compile_restore.py; fixed 256x256 tiles)
-  * NVIDIA GPU: ONNX Runtime's CUDA provider (onnxruntime-gpu), portable model in 512 px tiles
+  * Snapdragon NPU: compiled programs in models/restore_npu/ (compile_restore.py; fixed 1024x1024 tiles)
+  * NVIDIA GPU: ONNX Runtime's CUDA provider (onnxruntime-gpu), portable model in 1024 px tiles
   * DirectML GPU (Windows, onnxruntime-directml), then CPU
 Models: models/restore/ (export_restore_models.py). Same maths as the phone app's Restore.kt.
 """
@@ -22,9 +22,11 @@ from glowpaths import MODELS_DIR
 RESTORE_DIR = MODELS_DIR / "restore"
 RESTORE_NPU_DIR = MODELS_DIR / "restore_npu"   # this PC's chip programs (npu/<chip>/restore_npu/ on the server)
 DENOISE = "nafnet_denoise.onnx"                # any size (multiples of 16)
-DENOISE_TILE = "nafnet_denoise_256.onnx"       # NPU source, 256x256
+DENOISE_TILE = "nafnet_denoise_1024.onnx"      # NPU source, 1024x1024
 LOWLIGHT = "lowlight_curves_256.onnx"          # 256x256 -> curves
-NPU_TILE, GPU_TILE, PAD = 256, 512, 24
+# 1024 px tiles: smaller ones give colour blotches on dark fine texture (the channel attention averages
+# over each tile); bigger overlap does not help, bigger tiles do
+NPU_TILE, GPU_TILE, PAD = 1024, 1024, 96
 CURVE_SIZE, CURVE_STEPS = 256, 8
 
 _sessions: dict[str, tuple[ort.InferenceSession, str, int | None]] = {}

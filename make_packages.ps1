@@ -36,7 +36,7 @@ $cpuSet = [ordered]@{   # export_phone_cpu_models.py
     "cpu\vae_enc.onnx.data"      = "$m\phone_cpu\vae_enc.onnx.data"
     "cpu\vae_dec.onnx"           = "$m\phone_cpu\vae_dec.onnx"
     "cpu\vae_dec.onnx.data"      = "$m\phone_cpu\vae_dec.onnx.data"
-    "cpu\restore\nafnet_denoise_256.onnx" = "$m\restore\nafnet_denoise_256.onnx"   # export_restore_models.py
+    "cpu\restore\nafnet_denoise_1024.onnx" = "$m\restore\nafnet_denoise_1024.onnx"   # export_restore_models.py
 }
 
 function Link($src, $dst) {

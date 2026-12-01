@@ -17,7 +17,7 @@ import onnxruntime_qnn as qnn
 import compile_for_phone as cfp
 
 SRC = Path(__file__).resolve().parent / "models" / "restore"
-MODELS = ("lowlight_curves_256.onnx", "nafnet_denoise_256.onnx")
+MODELS = ("lowlight_curves_256.onnx", "nafnet_denoise_1024.onnx")
 
 
 def main():

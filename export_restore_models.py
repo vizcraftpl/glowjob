@@ -2,7 +2,8 @@
 
   nafnet_denoise.onnx        NAFNet-SIDD-width32 (MIT, real camera noise), any size that is a multiple of 16
                              (CPU, NVIDIA GPU)
-  nafnet_denoise_256.onnx    the same, fixed 256x256 tile (source for the Snapdragon NPU programs)
+  nafnet_denoise_1024.onnx   the same, fixed 1024x1024 tile (source for the Snapdragon NPU programs; smaller tiles
+                             give colour blotches on dark fine texture: the channel attention sees too little)
   lowlight_curves_256.onnx   Semantic-Guided Zero-shot low-light net (SGZ, MIT): a 256x256 copy of the photo ->
                              per-pixel brightening curves; the app applies them to the full-size photo itself
                              (glowjob restore.py / Android Restore.kt)
@@ -25,7 +26,8 @@ import torch.nn.functional as F
 
 BASE = Path(__file__).resolve().parent
 OUT = BASE / "models" / "restore"
-TILE = 256
+TILE = 256          # low-light curve net input
+DENOISE_TILE = 1024
 NAFNET_GDRIVE = "1lsByk21Xw-6aW7epCwOQxvm6HYCQZPHZ"   # NAFNet-SIDD-width32.pth (github.com/megvii-research/NAFNet)
 SGZ_URL = ("https://raw.githubusercontent.com/ShenZheng2000/Semantic-Guided-Low-Light-Image-Enhancement/main/"
            "weight/Epoch99.pth")
@@ -170,14 +172,14 @@ def nafnet_weights() -> Path:
 
 
 def export_nafnet():
-    if (OUT / "nafnet_denoise.onnx").exists() and (OUT / f"nafnet_denoise_{TILE}.onnx").exists():
+    if (OUT / "nafnet_denoise.onnx").exists() and (OUT / f"nafnet_denoise_{DENOISE_TILE}.onnx").exists():
         print("Already exported: NAFNet")
         return
     sd = torch.load(nafnet_weights(), map_location="cpu", weights_only=True)
     sd = sd.get("params", sd.get("params_ema", sd))
     net = NAFNet().eval()
     net.load_state_dict(sd, strict=True)
-    _export(net, OUT / f"nafnet_denoise_{TILE}.onnx", (1, 3, TILE, TILE), "image", "denoised")
+    _export(net, OUT / f"nafnet_denoise_{DENOISE_TILE}.onnx", (1, 3, DENOISE_TILE, DENOISE_TILE), "image", "denoised")
     _export(net, OUT / "nafnet_denoise.onnx", (1, 3, 256, 384), "image", "denoised", dynamic=True)
 
 

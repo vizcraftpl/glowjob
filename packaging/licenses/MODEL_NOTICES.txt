@@ -69,7 +69,7 @@ Upscaler
 
 Denoise and Low-light fix
   restore/nafnet_denoise*.onnx     NAFNet-SIDD-width32 (megvii-research/NAFNet, NAFNet-SIDD-width32.pth).
-  npu/<chip>/restore_npu/nafnet_*  Licence: MIT. Changes: exported to ONNX (any size, and a fixed 256x256 tile);
+  npu/<chip>/restore_npu/nafnet_*  Licence: MIT. Changes: exported to ONNX (any size, and a fixed 1024x1024 tile);
                                    compiled for the Hexagon NPU (npu/).
   restore/lowlight_curves_256.onnx Semantic-Guided Zero-Shot low-light enhancement (ShenZheng2000/
   npu/<chip>/restore_npu/lowlight_* Semantic-Guided-Low-Light-Image-Enhancement, weight/Epoch99.pth). Licence: MIT.
