@@ -271,7 +271,7 @@ def gpu_name(default: str = "NVIDIA GPU") -> str:
     return _gpu_name or default
 
 
-def gpu_session(path: Path) -> ort.InferenceSession:
+def gpu_session(path: Path, warmup: bool = True) -> ort.InferenceSession:
     gpu_available()   # loads the CUDA / cuDNN DLLs first
     so = ort.SessionOptions()
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -280,7 +280,24 @@ def gpu_session(path: Path) -> ort.InferenceSession:
     s = ort.InferenceSession(str(path), so, providers=[("CUDAExecutionProvider", cuda), "CPUExecutionProvider"])
     if s.get_providers()[0] != "CUDAExecutionProvider":   # CUDA/cuDNN DLLs missing: ORT fell back to the CPU
         raise RuntimeError("CUDA provider could not start (CUDA 12 / cuDNN 9 libraries not found)")
+    if warmup:
+        _warm_up(s)
     return s
+
+
+def _warm_up(s: ort.InferenceSession):
+    """One small run right after opening. If the first run is a full-size one, the CUDA arena fragments and, on a
+    4 GB GPU, fills it: every later run then takes 3-7x longer (measured: denoise tile 2.8 s -> 0.7 s, IC-Light UNet
+    first step 3.3 s -> 0.7 s). Dynamic dims get 1 for the batch (first) axis, 64 elsewhere; fixed dims are kept."""
+    feed = {}
+    for i in s.get_inputs():
+        shape = [d if isinstance(d, int) else (1 if k == 0 else 64) for k, d in enumerate(i.shape)]
+        dt = {"tensor(float16)": np.float16, "tensor(int64)": np.int64, "tensor(int32)": np.int32}.get(i.type, np.float32)
+        feed[i.name] = np.zeros(shape, dt)
+    try:
+        s.run(None, feed)
+    except Exception as e:   # a model with stricter shape rules: no warm-up, still usable
+        print(f"[CUDA] warm-up skipped ({str(e).splitlines()[0][:100]})")
 
 
 def nvidia_ready() -> bool:
@@ -347,11 +364,23 @@ def npu_program(src: Path, ctx: Path, dims: dict) -> ort.InferenceSession:
     return load()
 
 
-def run(sess: ort.InferenceSession, feed: dict) -> np.ndarray:
-    """Runs with each input cast to the dtype the model wants (NPU programs take fp16, portable models fp32)."""
+_SHRINK = None
+
+
+def run(sess: ort.InferenceSession, feed: dict, release: bool = False) -> np.ndarray:
+    """Runs with each input cast to the dtype the model wants (NPU programs take fp16, portable models fp32).
+    release: on the GPU, give the run's working memory back afterwards (for big one-off runs like the VAE: else its
+    arena keeps ~1.7 GB at Detail 768 and the UNet, on a 4 GB GPU, slows from 0.4 to 2 s per step)."""
+    global _SHRINK
     want = {i.name: (np.float16 if i.type == "tensor(float16)" else None) for i in sess.get_inputs()}
     feed = {k: (v.astype(want[k]) if want.get(k) is not None and v.dtype != want[k] else v) for k, v in feed.items()}
-    return sess.run(None, feed)[0].astype(np.float32)
+    ro = None
+    if release and sess.get_providers()[0] == "CUDAExecutionProvider":
+        if _SHRINK is None:
+            _SHRINK = ort.RunOptions()
+            _SHRINK.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+        ro = _SHRINK
+    return sess.run(None, feed, ro)[0].astype(np.float32)
 
 
 # =========================================================================== IC-Light
@@ -529,7 +558,7 @@ class IcLight:
 
     # ---- generation
     def _encode(self, chw: np.ndarray, rng: JavaRandom | None) -> np.ndarray:
-        moments = run(self.vae["enc"], {"image": chw[None].astype(np.float32)})
+        moments = run(self.vae["enc"], {"image": chw[None].astype(np.float32)}, release=True)
         mean, logvar = moments[:, :4], np.clip(moments[:, 4:], -30, 20)
         if rng is None:
             return mean * SCALING
@@ -595,7 +624,7 @@ class IcLight:
             report("Diffusion", done, todo, f"{device} · {per:.1f} s/step · ~{per * (todo - done):.0f}s left")
 
         report("Decoding image (VAE)", detail=vae_dev)
-        img = run(self.vae["dec"], {"latent": lat / SCALING})[0]
+        img = run(self.vae["dec"], {"latent": lat / SCALING}, release=True)[0]
         out = np.clip((img.transpose(1, 2, 0) + 1) * 127.5, 0, 255).round().astype(np.uint8)
         return Image.fromarray(out[by:by + ih, bx:bx + iw], "RGB")
 
