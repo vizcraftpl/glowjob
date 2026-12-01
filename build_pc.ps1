@@ -7,7 +7,7 @@
 # Usage:  .\build_pc.ps1              build (ARM64, with the Python in .venv)
 #         .\build_pc.ps1 -Release     build + publish as a GitHub release of vizcraftpl/glowjob
 #         .\build_pc.ps1 -Arch x64 -Python <x64 python.exe>
-#                                     Intel/AMD build, AI on the CPU. .github/workflows/windows.yml builds it on
+#                                     Intel/AMD build, AI on the CPU (depth on the GPU with onnxruntime-directml). .github/workflows/windows.yml builds it on
 #                                     every published release and attaches it to the release.
 # Needs:  Python with the app's packages + pyinstaller; Inno Setup 6 (winget install JRSoftware.InnoSetup)
 #         -Version 1.3.8              name the build after an existing release (default: from the commit count)

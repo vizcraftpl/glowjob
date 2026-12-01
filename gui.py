@@ -98,16 +98,25 @@ MODE_DEFS = [
     ("remove_bg", "Remove background", "Transparent PNG cut-out"),
     ("remove_bg_up", "Remove background + upscale", "Transparent PNG, upscaled on the GPU"),
     ("enhance", "Upscale only", "Real-ESRGAN on the GPU"),
+    ("erase", "Object eraser", "Paint over what should go; the AI fills the gap (NPU, GPU or CPU)"),
+    ("portrait", "Portrait", "Lens blur that grows with distance, round bokeh, subject sharp"),
+    ("motion", "Motion blur", "Panning streaks or a zoom burst behind a sharp subject"),
+    ("denoise", "Denoise", "Removes camera noise (NAFNet on the NPU, NVIDIA GPU or CPU)"),
+    ("lowlight", "Low-light fix", "Brightens a dark photo, then removes the noise that brings out"),
 ]
 MODE_LABEL = {k: label for k, label, _ in MODE_DEFS}
 # the mode cards' title and short line, as on the phone
 MODE_CARD = {"relight": ("Relight", "New light, same photo"), "new_bg": ("New background", "AI scene, subject as shot"),
              "relight_bg": ("Relight + background", "AI scene, subject relit"),
              "remove_bg": ("Cut-out", "Transparent PNG"), "remove_bg_up": ("Cut-out + upscale", "Transparent, 2-4× bigger"),
-             "enhance": ("Upscale", "2-4× bigger, sharper")}
+             "enhance": ("Upscale", "2-4× bigger, sharper"),
+             "portrait": ("Portrait", "Blurred background"), "motion": ("Motion blur", "Pan or zoom burst"),
+             "denoise": ("Denoise", "Clean, grain-free photo"), "lowlight": ("Low-light fix", "Brighter, still clean"),
+             "erase": ("Eraser", "Paint over, AI fills in")}
 DEFAULT_MODE = "enhance"   # nothing to load (Real-ESRGAN is a small GPU program): ready right after start
 GEN_MODES = ("relight", "new_bg", "relight_bg")
 UPSCALE_MODES = ("new_bg", "relight_bg", "enhance", "remove_bg_up")
+EFFECT_MODES = ("portrait", "motion")   # camera effects: cut-out (+ depth), instant, live preview
 
 # Share of one image's time (%) that each pipeline stage covers, per mode (drives the "Image" bar).
 _GEN = {"Reading image": (0, 2), "Loading cut-out model": (2, 5), "Cutting out subject": (5, 12),
@@ -124,6 +133,14 @@ STAGE_RANGES = {
     "remove_bg_up": {"Reading image": (0, 3), "Loading cut-out model": (3, 10), "Cutting out subject": (10, 35),
                      "Upscaling on GPU": (35, 85), "Scaling mask": (85, 90), "Saving": (90, 100)},
     "enhance": {"Reading image": (0, 5), "Upscaling on GPU": (5, 95), "Saving": (95, 100)},
+    "erase": {"Reading image": (0, 5), "Loading eraser model": (5, 20), "Erasing": (20, 95), "Saving": (95, 100)},
+    "portrait": {"Reading image": (0, 5), "Loading cut-out model": (5, 12), "Cutting out subject": (12, 50),
+                 "Estimating depth": (50, 60), "Lens blur": (60, 95), "Saving": (95, 100)},
+    "motion": {"Reading image": (0, 5), "Loading cut-out model": (5, 12), "Cutting out subject": (12, 55),
+               "Motion blur": (55, 95), "Saving": (95, 100)},
+    "denoise": {"Reading image": (0, 5), "Loading restore model": (5, 10), "Denoising": (10, 95), "Saving": (95, 100)},
+    "lowlight": {"Reading image": (0, 5), "Loading restore model": (5, 10), "Brightening": (10, 20),
+                 "Denoising": (20, 95), "Saving": (95, 100)},
     "preview": {**_GEN, "Estimating depth": (15, 25), "Preview": (25, 100)},
 }
 
@@ -148,8 +165,9 @@ def available_upscale_models() -> list[str]:
 
 def output_path_for(src: Path, out_dir: Path, mode: str) -> Path:
     suffix = {"relight": "_relit", "new_bg": "_newbg", "relight_bg": "_relit_newbg", "remove_bg": "_cutout",
-              "remove_bg_up": "_cutout_up", "enhance": "_enhanced"}[mode]
-    keeps_alpha = mode in ("relight", "enhance") and src.suffix.lower() == ".png"  # transparent inputs stay PNG
+              "remove_bg_up": "_cutout_up", "enhance": "_enhanced", "portrait": "_portrait", "motion": "_motion",
+              "denoise": "_denoised", "lowlight": "_brightened", "erase": "_erased"}[mode]
+    keeps_alpha = mode in ("relight", "enhance", "denoise", "lowlight") and src.suffix.lower() == ".png"  # transparent inputs stay PNG
     ext = ".png" if mode in ("remove_bg", "remove_bg_up") or keeps_alpha else ".jpg"
     return out_dir / f"{src.stem}{suffix}{ext}"
 
@@ -587,6 +605,8 @@ class App:
         col = self._scroll_area(outer)   # the cards scroll when the screen is too short; Process stays below
         col.columnconfigure(0, weight=1)
 
+        self._build_effect_card(col)
+
         lc = self._card(col, "Look & light")
         lc.grid(row=1, column=0, sticky="ew")
         lc.columnconfigure(1, weight=1)
@@ -749,6 +769,65 @@ class App:
         Tooltip(self.stop_btn, "Stop the current image right away and skip the rest of the batch")
         self.stop_btn.grid(row=0, column=1, padx=(8, 0), ipady=4)
         return outer
+
+    def _build_effect_card(self, col):
+        """Portrait / Motion blur settings: shown only while one of those modes is picked (row 0, on top)."""
+        ec = self._card(col, "Portrait & motion")
+        ec.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        ec.columnconfigure(1, weight=1)
+        self.effect_card = ec
+        self.fx_strength_var = tk.DoubleVar(value=0.6)
+        self.bokeh_var = tk.DoubleVar(value=0.5)
+        self.motion_style_var = tk.StringVar(value="pan")
+        self.motion_angle_var = tk.DoubleVar(value=0.0)
+
+        ttk.Label(ec, text="Strength").grid(row=0, column=0, sticky="w")
+        self.fx_strength_scale = ttk.Scale(ec, from_=0.0, to=1.0, variable=self.fx_strength_var, orient="horizontal")
+        self.fx_strength_scale.grid(row=0, column=1, columnspan=2, sticky="ew", padx=(6, 0))
+        Tooltip(self.fx_strength_scale, "Portrait: how blurred the background gets (like a wider aperture).\n"
+                                        "Motion: how long the streaks are.")
+        self.bokeh_lbl = ttk.Label(ec, text="Bokeh")
+        self.bokeh_lbl.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.bokeh_scale = ttk.Scale(ec, from_=0.0, to=1.0, variable=self.bokeh_var, orient="horizontal")
+        self.bokeh_scale.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(6, 0), pady=(6, 0))
+        Tooltip(self.bokeh_scale, "How much bright spots (lamps, sun through leaves) glow into round discs")
+
+        self.motion_row = ttk.Frame(ec)
+        self.motion_row.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        self.motion_row.columnconfigure(4, weight=1)
+        ttk.Label(self.motion_row, text="Style").grid(row=0, column=0, sticky="w")
+        self.style_pan = ttk.Radiobutton(self.motion_row, text="Pan", value="pan", variable=self.motion_style_var,
+                                         command=self._on_effect)
+        self.style_pan.grid(row=0, column=1, sticky="w", padx=(8, 0))
+        self.style_zoom = ttk.Radiobutton(self.motion_row, text="Zoom burst", value="zoom",
+                                          variable=self.motion_style_var, command=self._on_effect)
+        self.style_zoom.grid(row=0, column=2, sticky="w", padx=(8, 0))
+        Tooltip(self.style_pan, "Panning shot: the background streaks in one direction")
+        Tooltip(self.style_zoom, "Zoom burst: streaks fly out from the subject")
+        self.angle_lbl = ttk.Label(self.motion_row, text="Direction")
+        self.angle_lbl.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.angle_scale = ttk.Scale(self.motion_row, from_=-90.0, to=90.0, variable=self.motion_angle_var,
+                                     orient="horizontal")
+        self.angle_scale.grid(row=1, column=1, columnspan=4, sticky="ew", padx=(8, 0), pady=(6, 0))
+        self.angle_txt = ttk.Label(self.motion_row, text="", style="Muted.TLabel", width=5)
+        self.angle_txt.grid(row=1, column=5, sticky="e", padx=(6, 0), pady=(6, 0))
+        Tooltip(self.angle_scale, "Direction of the streaks: 0° = horizontal, ±90° = vertical")
+
+        self.fx_preview_btn = ttk.Button(ec, text=sym("👁  ") + "Preview", command=lambda: self.preview(1))
+        self.fx_preview_btn.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(10, 0))
+        Tooltip(self.fx_preview_btn, "Quick preview of the selected photo; moving a slider afterwards updates it live")
+        for v in (self.fx_strength_var, self.bokeh_var, self.motion_angle_var):
+            v.trace_add("write", lambda *_: self._on_effect())
+        self._angle_text()
+        ec.grid_remove()
+
+    def _angle_text(self):
+        self.angle_txt.configure(text=f"{round(self.motion_angle_var.get()):d}°")
+
+    def _on_effect(self):
+        self._angle_text()
+        self._apply_specifics()
+        self._schedule_live()
 
     def _scroll_area(self, parent) -> ttk.Frame:
         """A frame in parent's row 0 that scrolls vertically (wheel or scrollbar) when it is taller than the
@@ -1134,6 +1213,7 @@ class App:
         self._set_scene_enabled(mode in BG_MODES)
         self._bg_text()
         self._apply_specifics()
+        self.run_btn.configure(text="✎  Open eraser" if mode == "erase" else "▶  Process selected")
         sel = [i for i in self.selected_rows() if self.rows[i][0] == "img"]
         if sel:
             self.show_preview(self.rows[sel[-1]][1])
@@ -1142,11 +1222,31 @@ class App:
     def deterministic(self) -> bool:
         """Relight (virtual light) and own-picture backgrounds give the same result every time."""
         mode = self.mode_var.get()
-        return mode == "relight" or (mode in BG_MODES and bool(self.bg_image_var.get()))
+        return mode in ("relight",) + EFFECT_MODES or (mode in BG_MODES and bool(self.bg_image_var.get()))
 
     def _apply_specifics(self):
         """Greys out whatever the current mode/background choice does not use."""
         mode, pic, idle = self.mode_var.get(), bool(self.bg_image_var.get()), not self.running
+        fx = mode in EFFECT_MODES
+        if fx:
+            self.effect_card.grid()
+        else:
+            self.effect_card.grid_remove()
+        zoom = self.motion_style_var.get() == "zoom"
+        for w in (self.fx_strength_scale, self.fx_preview_btn):
+            self._set_state(w, fx and idle)
+        self._set_state(self.bokeh_scale, mode == "portrait" and idle)
+        if mode == "portrait":
+            self.bokeh_lbl.grid()
+            self.bokeh_scale.grid()
+            self.motion_row.grid_remove()
+        else:
+            self.bokeh_lbl.grid_remove()
+            self.bokeh_scale.grid_remove()
+            self.motion_row.grid()
+        for w in (self.style_pan, self.style_zoom):
+            self._set_state(w, mode == "motion" and idle)
+        self._set_state(self.angle_scale, mode == "motion" and not zoom and idle)
         gen = mode in GEN_MODES
         uses_ai = mode in BG_MODES and not pic  # IC-Light generation involved
         for w in (self.var_btn, self.scb, self.adv_btn, self.seed_entry, self.rnd_btn):
@@ -1322,6 +1422,8 @@ class App:
             upscale_model=self.upmodel_var.get(), light_strength=round(float(self.lstr_var.get()), 2), seed=seed,
             softness=round(float(self.soft_var.get()), 2), light_colour=self.light_colour(),
             subject_light=self.subject_light_var.get(),
+            effect_strength=round(float(self.fx_strength_var.get()), 2), bokeh=round(float(self.bokeh_var.get()), 2),
+            motion_style=self.motion_style_var.get(), motion_angle=round(float(self.motion_angle_var.get())),
             bg_image=self.bg_image_var.get() if self.mode_var.get() in BG_MODES and self.bg_image_var.get() else None,
         )
 
@@ -1352,6 +1454,12 @@ class App:
             self.bar_txt["step"].configure(text="Select one or more images first", foreground=COL_BUSY)
             return
         p = self.params()
+        if p["mode"] == "erase":   # interactive: paint on one photo at a time
+            from eraser_window import EraserWindow
+            src = files[-1]
+            out = Path(self.out_var.get()) / (src.name if src.stem.endswith("_erased") else output_path_for(src, Path("."), "erase").name)
+            EraserWindow(self, src, out, glowjob_ttk.COLORS, self.s)
+            return
         self.prog.update(mode=p["mode"], batch_t0=time.time(), img_n=len(files), img_i=0, img_frac=0.0,
                          done_times=[], indet=False)
         self.last_results.clear()
@@ -1363,7 +1471,7 @@ class App:
                          args=(self.q, files, Path(self.out_var.get()), p, self.stop_flag)).start()
 
     def preview(self, n: int):
-        if self.running or self.mode_var.get() not in GEN_MODES:
+        if self.running or self.mode_var.get() not in GEN_MODES + EFFECT_MODES:
             return
         files = self.selected_images()
         if not files:
@@ -1388,7 +1496,7 @@ class App:
         if len(imgs) == 1:
             self.preview_src["out"] = imgs[0]
             self.result_lbl.configure(
-                text="Preview · moves of the light controls update it live - Process for full size" if self.live
+                text="Preview · moving a slider updates it live - Process for full size" if self.live
                 else f"Preview · variation {seeds[0]} · fast draft - Process for full quality")
             self.grid_pick = None
         else:

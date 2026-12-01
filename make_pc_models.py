@@ -2,9 +2,12 @@
 huggingface.co/vizcraft/glowjob-models (model_download.py downloads from it).
 
   (shared)       birefnet-general-lite-dc.onnx, depth/onnx/model.onnx, portable/text_encoder.onnx,
-                 portable/tokenizer/, LICENSES/
+                 portable/tokenizer/, restore/ (Denoise, Low-light fix), eraser/migan_512.onnx (export_eraser.py),
+                 LICENSES/
   npu/X1E/       unet_npu/, vae_npu/   weight-shared NPU programs for Snapdragon X Elite
+                 eraser/               object eraser NPU program (python compile_eraser.py --target x1e)
                                        (python compile_for_phone.py --target x1e --shared -> models/pc_npu/X1E)
+                 restore_npu/          Denoise / Low-light fix (python compile_restore.py --target x1e)
   cpu/           portable/unet.onnx (8-bit IC-Light, export_phone_cpu_models.py), portable/vae_enc/dec (+ .data)
   manifest.json  path, size, sha256, set of every file
 
@@ -29,6 +32,10 @@ SHARED = {
     "portable/text_encoder.onnx": M / "phone" / "text_encoder.onnx",
     "portable/tokenizer/vocab.json": M / "phone" / "tokenizer" / "vocab.json",
     "portable/tokenizer/merges.txt": M / "phone" / "tokenizer" / "merges.txt",
+    "eraser/migan_512.onnx": M / "eraser" / "migan_512.onnx",   # object eraser, every PC (NPU program: npu/<chip>/)
+    # Denoise / Low-light fix (export_restore_models.py): CPU and NVIDIA GPU; NPU programs come with npu/<chip>/
+    "restore/nafnet_denoise.onnx": M / "restore" / "nafnet_denoise.onnx",
+    "restore/lowlight_curves_256.onnx": M / "restore" / "lowlight_curves_256.onnx",
 }
 CPU = {   # 8-bit UNet (0.9 GB instead of 3.4 GB fp32), any working size
     "cpu/portable/unet.onnx": M / "phone_cpu" / "unet_cpu.onnx",
