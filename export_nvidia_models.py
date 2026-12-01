@@ -28,7 +28,7 @@ from onnxruntime.transformers.optimizer import optimize_model
 import glow_engine as ge
 
 SRC = ge.PORTABLE_DIR
-OUT = ge.NVIDIA_DIR
+OUT = ge.MODELS_DIR / "gpu"
 PARTS = ("unet", "vae_enc", "vae_dec")
 # ONNX Runtime's default fp32 list (Resize, Range, ...). Normalisation layers stay fp16: ORT accumulates them in
 # fp32 internally, and blocking them breaks the graph (fp16 scale/bias inputs on an fp32 node).

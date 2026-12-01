@@ -36,7 +36,7 @@ jobs:
       - name: Python packages and Inno Setup
         run: |
           python -m pip install -q --upgrade pip
-          # ONNX Runtime with DirectML: the depth model runs on any DirectX 12 GPU (NVIDIA, AMD, Intel), else the CPU
+          # ONNX Runtime with DirectML: the AI runs on a graphics card with 4 GB+ (NVIDIA, AMD, Intel Arc), else the CPU
           python -m pip install -q onnxruntime-directml numpy pillow regex psutil pyinstaller
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
 

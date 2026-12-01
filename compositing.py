@@ -189,6 +189,15 @@ def depth_session():
         except Exception as e:
             print(f"[Depth] NPU failed, next device: {str(e).splitlines()[0][:200]}")
     gpus = ge.gpu_providers() if force in ("", "gpu") else []
+    if force == "" and ge.gpu_tight():   # DirectML under 8 GB: the GPU is IC-Light's (depth is ~0.3 s on the CPU)
+        gpus = []
+    if gpus and ge.gpu_available():   # the GPU the AI models use (right adapter; CUDA DLLs loaded)
+        try:
+            _depth_session = ge.gpu_session(DEPTH_MODEL)
+            depth_device = f"GPU ({ge.gpu_name()})"
+            return _depth_session
+        except Exception as e:
+            print(f"[Depth] GPU failed: {str(e).splitlines()[0][:200]}")
     if gpus:
         try:
             so = ort.SessionOptions()
