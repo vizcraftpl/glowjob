@@ -25,7 +25,7 @@ from pathlib import Path
 from glowpaths import FROZEN, MODELS_DIR
 
 # pinned to one upload of huggingface.co/vizcraft/glowjob-models (pc/): new models = new upload + new commit here
-MANIFEST_URL = "https://huggingface.co/vizcraft/glowjob-models/resolve/0710cb7d87a4fadc5f3d9c933c8437ae8db4e2e9/pc/manifest.json"
+MANIFEST_URL = "https://huggingface.co/vizcraft/glowjob-models/resolve/8e1bb7e4a7c5b0744343f02a3766fbce194c0638/pc/manifest.json"
 LOCAL_MANIFEST = MODELS_DIR / "manifest.json"
 USER_AGENT = "GlowJob-PC"
 

@@ -107,6 +107,7 @@ The app looks for its models in `models/` (not in git):
 |---|---|---|
 | `models/birefnet-general-lite-dc.onnx` | Cut-out | `export_birefnet_lite.py`, or `patch_birefnet_deformconv.py` on rembg's BiRefNet-general-lite |
 | `models/depth/onnx/model.onnx` | 3-D relight | Depth Anything V2 Small (onnx-community/depth-anything-v2-small) |
+| `models/eraser/migan_512.onnx` | Object eraser | `export_eraser.py` (MI-GAN, MIT); NPU programs by `compile_eraser.py` |
 | `models/portable/` | AI backgrounds on any CPU, any size | `export_portable_models.py` |
 | `models/nvidia/` | AI backgrounds on NVIDIA GPUs (CUDA), any size | `export_nvidia_models.py` |
 | `models/unet_npu/`, `models/vae_npu/` | AI backgrounds on the Snapdragon X NPU | `export_unet_onnx.py`, `export_vae_onnx.py`, compiled by `test_unet_npu.py` |
@@ -137,6 +138,8 @@ Only the NVIDIA display driver is needed on the PC, no CUDA toolkit. Measured on
 python export_phone_models.py                 # text encoder, tokenizer, Real-ESRGAN tile model -> models/phone
 python export_phone_cpu_models.py             # 8-bit CPU set -> models/phone_cpu
 python compile_for_phone.py --target motorola --shared    # NPU programs for one chip -> models/phone_npu/<SoC>
+python export_eraser.py                       # object eraser (MI-GAN) -> models/eraser, models/phone/eraser
+python compile_eraser.py                      # its NPU programs: X Elite PC, 8 Gen 5, 8 Gen 3 (--target nvidia: GPU check)
 .\make_packages.ps1                           # dist\GlowJob: APK, models, manifest.json, USB installer, README
 ```
 
