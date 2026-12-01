@@ -6,6 +6,8 @@ Modes:
   relight_bg  new background + subject relit to match it
   remove_bg   transparent PNG cut-out
   enhance     Real-ESRGAN upscale only
+  denoise     remove camera noise (NAFNet; NPU, NVIDIA GPU or CPU)
+  lowlight    brighten a dark photo, then denoise it (SGZ curves + NAFNet)
 """
 import argparse
 import os
@@ -27,6 +29,7 @@ except Exception:
     pass
 
 import compositing
+import restore
 import glow_engine as ge
 
 from glowpaths import APP_DIR as BASE_DIR, MODELS_DIR, TOOLS_DIR   # noqa: E402
@@ -40,7 +43,7 @@ REALESRGAN_EXE = REALESRGAN_DIR / ("realesrgan-ncnn-vulkan.exe" if sys.platform 
 if not REALESRGAN_EXE.exists() and shutil.which("realesrgan-ncnn-vulkan"):   # e.g. a distribution's package
     REALESRGAN_EXE = Path(shutil.which("realesrgan-ncnn-vulkan"))
 
-MODES = ("relight", "new_bg", "relight_bg", "remove_bg", "remove_bg_up", "enhance")
+MODES = ("relight", "new_bg", "relight_bg", "remove_bg", "remove_bg_up", "enhance", "denoise", "lowlight")
 
 # Every core for the CPU parts (ONNX Runtime uses all cores by default), at High process priority.
 try:
@@ -189,6 +192,8 @@ NEEDS = {  # what each mode loads before it can start
     "remove_bg": ("cutout",),
     "remove_bg_up": ("cutout", "upscaler"),
     "enhance": ("upscaler",),
+    "denoise": ("denoise",),
+    "lowlight": ("lowlight", "denoise"),
 }
 
 
@@ -206,6 +211,10 @@ def preload(mode: str, max_side: int = 512, image_size=(3072, 4096), cfg: float 
         compositing.estimate_depth(Image.new("RGB", (64, 64)))
     if "upscaler" in needs and not REALESRGAN_EXE.exists():
         raise FileNotFoundError(f"Real-ESRGAN binary not found: {REALESRGAN_EXE}")
+    for kind in ("lowlight", "denoise"):
+        if kind in needs:
+            report("Loading restore model", detail=kind)
+            restore.session(kind)
     report("Ready", 1, 1, mode)
 
 
@@ -222,6 +231,11 @@ def mode_status(mode: str, max_side: int = 512, image_size=(3072, 4096)) -> tupl
         if dev is None:
             return False, "not loaded"
         return True, "ready · NPU" if "NPU" in dev else "ready · CPU"
+    if "denoise" in needs:
+        if "denoise" not in restore._sessions:
+            return False, "not loaded"
+        dev = restore._sessions["denoise"][1]
+        return True, "ready · NPU" if "NPU" in dev else "ready · GPU" if "GPU" in dev else "ready · CPU"
     return True, "ready · GPU" if "upscaler" in needs else "ready"
 
 
@@ -439,6 +453,8 @@ def process_image(
     light_colour: str = "#ffffff",
     bg_image=None,
     subject_light: str = "virtual",
+    restore_strength: float = 1.0,
+    denoise_strength: float = 0.7,
 ) -> str:
     """Runs one image through the chosen mode. Returns the saved path (always at original resolution
     for the lighting modes, scaled for enhance)."""
@@ -450,6 +466,10 @@ def process_image(
 
     if mode == "enhance":
         final = upscale_vulkan_gpu(orig, scale=max(2, scale), model_name=upscale_model)
+    elif mode == "denoise":
+        final = restore.denoise(orig, restore_strength, report=report)
+    elif mode == "lowlight":
+        final = restore.lowlight(orig, restore_strength, denoise_strength, report=report)
     else:
         if alpha_mask is not None:
             print("[Mask] Using the input's transparency as the subject mask")
@@ -472,7 +492,7 @@ def process_image(
                                      bg_image=bg_image, scale=scale, upscale_model=upscale_model, upscale_bg=True,
                                      subject_light=subject_light)
 
-    if alpha_mask is not None and mode in ("relight", "enhance"):
+    if alpha_mask is not None and mode in ("relight", "enhance", "denoise", "lowlight"):
         # Transparent input (e.g. a cut-out): keep it transparent instead of revealing the hidden pixels.
         final = final.convert("RGBA")
         final.putalpha(alpha_mask.convert("L").resize(final.size, Image.LANCZOS))
@@ -500,10 +520,13 @@ def main():
     p.add_argument("--upscale-model", default="realesrgan-x4plus")
     p.add_argument("--light-strength", type=float, default=0.8, help="0 = original light, 1 = full relight")
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--strength", type=float, default=1.0, help="denoise / lowlight: how much (0..1)")
+    p.add_argument("--denoise", type=float, default=0.7, help="lowlight: denoise after brightening (0 = off)")
     a = p.parse_args()
     process_image(a.input, a.output, mode=a.mode, prompt=a.prompt, negative_prompt=a.neg, light_dir=a.light,
                   steps=a.steps, cfg=a.cfg, max_side=a.max_side, scale=a.scale, upscale_model=a.upscale_model,
-                  light_strength=a.light_strength, seed=a.seed)
+                  light_strength=a.light_strength, seed=a.seed, restore_strength=a.strength,
+                  denoise_strength=a.denoise)
 
 
 if __name__ == "__main__":

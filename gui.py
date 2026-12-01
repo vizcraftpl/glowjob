@@ -98,13 +98,16 @@ MODE_DEFS = [
     ("remove_bg", "Remove background", "Transparent PNG cut-out"),
     ("remove_bg_up", "Remove background + upscale", "Transparent PNG, upscaled on the GPU"),
     ("enhance", "Upscale only", "Real-ESRGAN on the GPU"),
+    ("denoise", "Denoise", "Removes camera noise (NAFNet on the NPU, NVIDIA GPU or CPU)"),
+    ("lowlight", "Low-light fix", "Brightens a dark photo, then removes the noise that brings out"),
 ]
 MODE_LABEL = {k: label for k, label, _ in MODE_DEFS}
 # the mode cards' title and short line, as on the phone
 MODE_CARD = {"relight": ("Relight", "New light, same photo"), "new_bg": ("New background", "AI scene, subject as shot"),
              "relight_bg": ("Relight + background", "AI scene, subject relit"),
              "remove_bg": ("Cut-out", "Transparent PNG"), "remove_bg_up": ("Cut-out + upscale", "Transparent, 2-4× bigger"),
-             "enhance": ("Upscale", "2-4× bigger, sharper")}
+             "enhance": ("Upscale", "2-4× bigger, sharper"),
+             "denoise": ("Denoise", "Clean, grain-free photo"), "lowlight": ("Low-light fix", "Brighter, still clean")}
 DEFAULT_MODE = "enhance"   # nothing to load (Real-ESRGAN is a small GPU program): ready right after start
 GEN_MODES = ("relight", "new_bg", "relight_bg")
 UPSCALE_MODES = ("new_bg", "relight_bg", "enhance", "remove_bg_up")
@@ -124,6 +127,9 @@ STAGE_RANGES = {
     "remove_bg_up": {"Reading image": (0, 3), "Loading cut-out model": (3, 10), "Cutting out subject": (10, 35),
                      "Upscaling on GPU": (35, 85), "Scaling mask": (85, 90), "Saving": (90, 100)},
     "enhance": {"Reading image": (0, 5), "Upscaling on GPU": (5, 95), "Saving": (95, 100)},
+    "denoise": {"Reading image": (0, 5), "Loading restore model": (5, 10), "Denoising": (10, 95), "Saving": (95, 100)},
+    "lowlight": {"Reading image": (0, 5), "Loading restore model": (5, 10), "Brightening": (10, 20),
+                 "Denoising": (20, 95), "Saving": (95, 100)},
     "preview": {**_GEN, "Estimating depth": (15, 25), "Preview": (25, 100)},
 }
 
@@ -148,8 +154,9 @@ def available_upscale_models() -> list[str]:
 
 def output_path_for(src: Path, out_dir: Path, mode: str) -> Path:
     suffix = {"relight": "_relit", "new_bg": "_newbg", "relight_bg": "_relit_newbg", "remove_bg": "_cutout",
-              "remove_bg_up": "_cutout_up", "enhance": "_enhanced"}[mode]
-    keeps_alpha = mode in ("relight", "enhance") and src.suffix.lower() == ".png"  # transparent inputs stay PNG
+              "remove_bg_up": "_cutout_up", "enhance": "_enhanced", "denoise": "_denoised",
+              "lowlight": "_brightened"}[mode]
+    keeps_alpha = mode in ("relight", "enhance", "denoise", "lowlight") and src.suffix.lower() == ".png"  # transparent inputs stay PNG
     ext = ".png" if mode in ("remove_bg", "remove_bg_up") or keeps_alpha else ".jpg"
     return out_dir / f"{src.stem}{suffix}{ext}"
 

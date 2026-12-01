@@ -67,6 +67,15 @@ Upscaler
   cpu/realesrgan_x4_256.onnx       Licence: BSD-3-Clause. Changes: exported to ONNX with a fixed 256x256 tile;
                                    compiled for the Hexagon NPU (npu/).
 
+Denoise and Low-light fix
+  restore/nafnet_denoise*.onnx     NAFNet-SIDD-width32 (megvii-research/NAFNet, NAFNet-SIDD-width32.pth).
+  npu/<chip>/restore_npu/nafnet_*  Licence: MIT. Changes: exported to ONNX (any size, and a fixed 256x256 tile);
+                                   compiled for the Hexagon NPU (npu/).
+  restore/lowlight_curves_256.onnx Semantic-Guided Zero-Shot low-light enhancement (ShenZheng2000/
+  npu/<chip>/restore_npu/lowlight_* Semantic-Guided-Low-Light-Image-Enhancement, weight/Epoch99.pth). Licence: MIT.
+                                   Changes: curve-estimation network only, exported to ONNX with a fixed 256x256
+                                   input; compiled for the Hexagon NPU (npu/).
+
 
 NPU PROGRAMS (npu/<chip>/*.npu_ctx.onnx, *_qnn.bin)
 --------------------------------------------------
@@ -85,3 +94,5 @@ Licence texts in this folder
   rembg_MIT.txt                      rembg ONNX export
   Depth-Anything-V2_Apache-2.0.txt   Depth Anything V2 Small
   Real-ESRGAN_BSD-3-Clause.txt       Real-ESRGAN
+  NAFNet_MIT.txt                     NAFNet (Denoise)
+  SGZ-Low-Light_MIT.txt              Semantic-Guided Zero-Shot low-light enhancement (Low-light fix)
