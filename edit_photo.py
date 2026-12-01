@@ -6,6 +6,8 @@ Modes:
   relight_bg  new background + subject relit to match it
   remove_bg   transparent PNG cut-out
   enhance     Real-ESRGAN upscale only
+  portrait    background lens blur (bokeh) that grows with depth, subject sharp
+  motion      motion blur behind a sharp subject: panning streaks or a zoom burst
 """
 import argparse
 import os
@@ -27,6 +29,7 @@ except Exception:
     pass
 
 import compositing
+import effects
 import glow_engine as ge
 
 from glowpaths import APP_DIR as BASE_DIR, MODELS_DIR, TOOLS_DIR   # noqa: E402
@@ -40,7 +43,8 @@ REALESRGAN_EXE = REALESRGAN_DIR / ("realesrgan-ncnn-vulkan.exe" if sys.platform 
 if not REALESRGAN_EXE.exists() and shutil.which("realesrgan-ncnn-vulkan"):   # e.g. a distribution's package
     REALESRGAN_EXE = Path(shutil.which("realesrgan-ncnn-vulkan"))
 
-MODES = ("relight", "new_bg", "relight_bg", "remove_bg", "remove_bg_up", "enhance")
+MODES = ("relight", "new_bg", "relight_bg", "remove_bg", "remove_bg_up", "enhance", "portrait", "motion")
+EFFECT_MODES = ("portrait", "motion")   # camera effects on the photo itself: cut-out (+ depth), no generation
 
 # Every core for the CPU parts (ONNX Runtime uses all cores by default), at High process priority.
 try:
@@ -189,6 +193,8 @@ NEEDS = {  # what each mode loads before it can start
     "remove_bg": ("cutout",),
     "remove_bg_up": ("cutout", "upscaler"),
     "enhance": ("upscaler",),
+    "portrait": ("cutout", "depth"),
+    "motion": ("cutout",),
 }
 
 
@@ -389,25 +395,41 @@ def _render_lighting(input_path, orig: Image.Image, mask: Image.Image, mode: str
     return composite(subject, bg, mask, orig)
 
 
+def _render_effect(input_path, orig: Image.Image, mask: Image.Image, mode: str, *, effect_strength: float,
+                   bokeh: float, motion_angle: float, motion_style: str) -> Image.Image:
+    """Portrait (depth-based lens blur) and Motion (pan / zoom burst) on the photo itself."""
+    if mode == "portrait":
+        depth = depth_for(input_path, orig)
+        report("Lens blur", detail="portrait")
+        return effects.portrait(orig, mask, depth, effect_strength, bokeh)
+    report("Motion blur", detail=motion_style)
+    return effects.motion(orig, mask, effect_strength, motion_angle, motion_style)
+
+
 def render_previews(input_path, mode: str, seeds, prompt: str, negative_prompt: str, light_dir: str, cfg: float,
                     max_side: int = 768, light_strength: float = 0.8, steps: int = 10, softness: float = 0.5,
                     light_colour: str = "#ffffff", bg_image=None, subject_light: str = "virtual",
-                    **_ignored) -> list:
+                    effect_strength: float = 0.6, bokeh: float = 0.5, motion_angle: float = 0.0,
+                    motion_style: str = "pan", **_ignored) -> list:
     """Fast look-ahead for the lighting modes on a ~1024 px copy, nothing saved. Generated backgrounds use the
     final's size and seed (so the composition matches) with fewer steps; Relight and own-picture modes are
     already fast and identical to the final."""
-    if mode not in ("relight", "new_bg", "relight_bg"):
-        raise ValueError("Previews are only for the lighting modes")
+    if mode not in ("relight", "new_bg", "relight_bg") + EFFECT_MODES:
+        raise ValueError("Previews are only for the lighting and effect modes")
     report("Reading image")
     orig, alpha = _load_input(input_path)
     small = orig.copy()
     small.thumbnail((1024, 1024), Image.LANCZOS)
     mask = alpha.resize(small.size, Image.LANCZOS) if alpha is not None else mask_for(input_path, small)
-    if mode == "relight" or bg_image:
+    if mode == "relight" or bg_image or mode in EFFECT_MODES:
         seeds = seeds[:1]  # deterministic - variations would all be identical
     out = []
     for i, seed in enumerate(seeds):
         report("Preview", i, len(seeds), f"variation {seed}")
+        if mode in EFFECT_MODES:
+            out.append(_render_effect(input_path, small, mask, mode, effect_strength=effect_strength, bokeh=bokeh,
+                                      motion_angle=motion_angle, motion_style=motion_style))
+            continue
         img = _render_lighting(input_path, small, mask, mode, prompt=prompt, negative_prompt=negative_prompt,
                                light_dir=light_dir, steps=steps, cfg=cfg, max_side=max_side, seed=seed,
                                light_strength=light_strength, softness=softness, light_colour=light_colour,
@@ -439,6 +461,10 @@ def process_image(
     light_colour: str = "#ffffff",
     bg_image=None,
     subject_light: str = "virtual",
+    effect_strength: float = 0.6,
+    bokeh: float = 0.5,
+    motion_angle: float = 0.0,
+    motion_style: str = "pan",
 ) -> str:
     """Runs one image through the chosen mode. Returns the saved path (always at original resolution
     for the lighting modes, scaled for enhance)."""
@@ -465,6 +491,9 @@ def process_image(
             report("Scaling mask")
             final.putalpha(mask.convert("L").resize(final.size, Image.LANCZOS))
             out_path = str(Path(out_path).with_suffix(".png"))
+        elif mode in EFFECT_MODES:
+            final = _render_effect(input_path, orig, mask, mode, effect_strength=effect_strength, bokeh=bokeh,
+                                   motion_angle=motion_angle, motion_style=motion_style)
         else:
             final = _render_lighting(input_path, orig, mask, mode, prompt=prompt, negative_prompt=negative_prompt,
                                      light_dir=light_dir, steps=steps, cfg=cfg, max_side=max_side, seed=seed,
@@ -500,10 +529,16 @@ def main():
     p.add_argument("--upscale-model", default="realesrgan-x4plus")
     p.add_argument("--light-strength", type=float, default=0.8, help="0 = original light, 1 = full relight")
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--effect-strength", type=float, default=0.6,
+                   help="portrait: blur amount (aperture); motion: streak length. 0..1")
+    p.add_argument("--bokeh", type=float, default=0.5, help="portrait: how much bright spots glow into discs, 0..1")
+    p.add_argument("--motion-style", choices=list(effects.MOTION_STYLES), default="pan")
+    p.add_argument("--motion-angle", type=float, default=0.0, help="motion pan: degrees, 0 = horizontal")
     a = p.parse_args()
     process_image(a.input, a.output, mode=a.mode, prompt=a.prompt, negative_prompt=a.neg, light_dir=a.light,
                   steps=a.steps, cfg=a.cfg, max_side=a.max_side, scale=a.scale, upscale_model=a.upscale_model,
-                  light_strength=a.light_strength, seed=a.seed)
+                  light_strength=a.light_strength, seed=a.seed, effect_strength=a.effect_strength, bokeh=a.bokeh,
+                  motion_angle=a.motion_angle, motion_style=a.motion_style)
 
 
 if __name__ == "__main__":

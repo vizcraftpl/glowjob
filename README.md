@@ -143,7 +143,8 @@ python compile_for_phone.py --target motorola --shared    # NPU programs for one
 ```
 
 `tests/test_engine.py` compares the torch-free engine with diffusers/transformers (needs the tooling packages);
-`tests/test_licences.py` checks the licence texts and terms handling.
+`tests/test_licences.py` checks the licence texts and terms handling; `tests/test_effects.py` checks the Portrait
+and Motion blur effects on a synthetic photo.
 
 ## Licence
 
