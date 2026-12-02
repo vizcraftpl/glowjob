@@ -145,13 +145,15 @@ python export_phone_models.py                 # text encoder, tokenizer, Real-ES
 python export_phone_cpu_models.py             # 8-bit CPU set -> models/phone_cpu
 python compile_for_phone.py --target motorola --shared    # NPU programs for one chip -> models/phone_npu/<SoC>
 python export_eraser.py                       # object eraser (MI-GAN) -> models/eraser, models/phone/eraser
-python compile_eraser.py                      # its NPU programs: X Elite PC, 8 Gen 5, 8 Gen 3 (--target nvidia: GPU check)
+python compile_eraser.py                      # its NPU programs: X Elite PC, 8 Gen 5, 8 Gen 3, 7 Gen 4 (--target nvidia: GPU check)
 .\make_packages.ps1                           # dist\GlowJob: APK, models, manifest.json, USB installer, README
 ```
 
 - `compile_for_phone.py` cross-compiles the NPU programs on the PC (phones run out of memory compiling the UNet).
   `--shared` compiles the four canvas sizes with QNN weight sharing: one set of weights per model, 2.2 GB per chip.
-  Targets: `motorola` (SM8845, Hexagon v81), `flip6` (SM8650, v75).
+  Targets: `motorola` (SM8845, Hexagon v81), `flip6` (SM8650, v75), `sd7gen4` (SM7750, Snapdragon 7 Gen 4, v73).
+  `sd7gen4` is an int8 target: that NPU has no fp16, so `python quantize_midrange.py --capture` first makes 16/8-bit
+  QDQ models (`models/int8`), and `test_midrange.py` checks them against the float models.
 - `make_packages.ps1` builds the package with the shared models, every chip's NPU programs and the CPU set, the
   licences (`packaging/licenses`) and `manifest.json` (size, SHA-256 and set of every file).
   `-Only SM8845` or `-Only cpu` builds a smaller package.

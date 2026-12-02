@@ -1,10 +1,11 @@
 """Compiles the eraser model (export_eraser.py) for every supported accelerator.
 
-  python compile_eraser.py                   # all Snapdragon NPUs: x1e (PC), motorola (8 Gen 5), flip6 (8 Gen 3)
+  python compile_eraser.py                   # all Snapdragon NPUs: x1e (PC), motorola (8 Gen 5), flip6 (8 Gen 3),
+                                             #   sd7gen4 (7 Gen 4, int8: models/int8/eraser/ from quantize_midrange.py)
   python compile_eraser.py --target flip6    # one chip
   python compile_eraser.py --target nvidia   # NVIDIA GPU: TensorRT engine (cache) + speed test, on the NVIDIA PC
 
-Snapdragon: QNN cross-device prepare on this PC (as compile_for_phone.py), fp16, written as
+Snapdragon: QNN cross-device prepare on this PC (as compile_for_phone.py), fp16 (int8 on chips without fp16), as
   models/pc_npu/X1E/eraser/migan_512.npu_ctx.onnx (+ _qnn.bin)          -> PC download npu/X1E/eraser/
   models/phone_npu/<SoC>/eraser/migan_512.npu_ctx.onnx (+ _qnn.bin)     -> phone package npu/<SoC>/eraser/
 NVIDIA needs:  pip install onnxruntime-gpu "tensorrt-cu12-libs==10.*"   (ORT 1.32 wants TensorRT 10, nvinfer_10;
@@ -24,7 +25,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 SRC = BASE / "models" / "eraser" / "migan_512.onnx"
 REL = "eraser/migan_512.onnx"
-NPU_TARGETS = ("x1e", "motorola", "flip6")
+NPU_TARGETS = ("x1e", "motorola", "flip6", "sd7gen4")
 
 
 def bench(sess, label: str):
@@ -42,9 +43,8 @@ def bench(sess, label: str):
 def compile_npu(target: str):
     import onnxruntime as ort
     import compile_for_phone as cfp
-    cfp.SOC_NAME, cfp.SOC_MODEL, cfp.HTP_ARCH = cfp.TARGETS[target]
-    cfp.OUT = BASE / "models" / ("pc_npu" if target == "x1e" else "phone_npu") / cfp.SOC_NAME
-    print(f"target {target}: {cfp.SOC_NAME}, Hexagon v{cfp.HTP_ARCH} -> {cfp.OUT}", flush=True)
+    cfp.use_target(target)
+    print(f"target {target}: {cfp.SOC_NAME}, Hexagon v{cfp.HTP_ARCH}, {cfp.PRECISION} -> {cfp.OUT}", flush=True)
     dev = [d for d in ort.get_ep_devices() if d.ep_name == "QNNExecutionProvider"
            and d.device.type == ort.OrtHardwareDeviceType.NPU]
     if not dev:
