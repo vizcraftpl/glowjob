@@ -178,7 +178,13 @@ if __name__ == "__main__":
         compile_one("birefnet-general-lite-npu.onnx", SRC["birefnet-general-lite-npu.onnx"], dev)
         allm = sorted({**SRC, **OPTIONAL})
         for prefix in ("vae_npu/vae_enc_", "vae_npu/vae_dec_", "unet_npu/unet_"):
-            compile_group([r for r in allm if r.startswith(prefix)], dev)
+            rels = [r for r in allm if r.startswith(prefix)]
+            if PRECISION == "int8" and prefix == "unet_npu/unet_":
+                # the Detail 768 UNets (_b1) do their attention in chunks written with ScatterND, which the int8
+                # NPU rejects (error 3110 on every one): the program falls apart and QNN can't serialize it. The
+                # app then runs Detail 768 on the 512 canvas of the same orientation.
+                rels = [r for r in rels if "_b1" not in r]
+            compile_group(rels, dev)
         print("All done", flush=True)
         raise SystemExit
     todo = dict(SRC, **(OPTIONAL if args.with768 else {}))
