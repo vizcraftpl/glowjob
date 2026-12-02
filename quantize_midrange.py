@@ -254,13 +254,18 @@ def unique_names(src: Path) -> Path:
         n.output[:] = [ren.get(o, o) for o in n.output]
     for v in g.value_info:
         v.name = ren.get(v.name, v.name)
+    # 16-bit QDQ needs opset 21. The quantizer would convert the whole model, which fails over 2 GB (fp32 UNet);
+    # converted here without the weights (they stay in the external file)
+    if next(o.version for o in m.opset_import if o.domain in ("", "ai.onnx")) < 21:
+        from onnx import version_converter
+        m = version_converter.convert_version(m, 21)
     onnx.save(m, str(dst))   # external_data entries keep pointing at src's .data file (same folder)
     return dst
 
 
 def lean_sessions():
-    """The calibrator's session (every tensor feeds a ReduceMin/Max) with ORT's CPU arena and memory patterns on
-    peaked at 15-24 GB for the 1024 px models; without them it stays a few GB, at about the same speed."""
+    """Sessions for the calibrator (every tensor feeds a ReduceMin/Max): no CPU arena / memory patterns and
+    priority-based execution order. Defaults peaked at 15-24 GB for the 1024 px models and the UNet."""
     import onnxruntime as ort
     if getattr(ort.InferenceSession, "_lean", False):
         return
@@ -273,6 +278,9 @@ def lean_sessions():
             so = sess_options or ort.SessionOptions()
             so.enable_cpu_mem_arena = False
             so.enable_mem_pattern = False
+            # the calibrator adds a ReduceMin/Max per tensor; in the default order they run late and keep every
+            # activation alive (UNet: 23 GB). Priority-based order runs them right away: 6 GB, and faster
+            so.execution_order = ort.ExecutionOrder.PRIORITY_BASED
             super().__init__(path, so, *a, **k)
 
     ort.InferenceSession = Lean
