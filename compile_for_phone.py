@@ -65,6 +65,8 @@ def provider_opts() -> dict:
     o = {**target_opts(), "htp_performance_mode": "burst"}
     if PRECISION != "int8":   # QDQ models carry their own (integer) precision
         o["enable_htp_fp16_precision"] = "1"
+    else:   # the edge Quantize/Dequantize on the NPU too: one EPContext node, float I/O, like the fp16 programs
+        o["offload_graph_io_quantization"] = "0"
     return o
 
 

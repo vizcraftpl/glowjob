@@ -235,16 +235,47 @@ class Reader:
         self.it, self.n = iter(self.make()), 0
 
 
+def lean_sessions():
+    """The calibrator's session (every tensor feeds a ReduceMin/Max) with ORT's CPU arena and memory patterns on
+    peaked at 15-24 GB for the 1024 px models; without them it stays a few GB, at about the same speed."""
+    import onnxruntime as ort
+    if getattr(ort.InferenceSession, "_lean", False):
+        return
+    orig = ort.InferenceSession
+
+    class Lean(orig):
+        _lean = True
+
+        def __init__(self, path, sess_options=None, *a, **k):
+            so = sess_options or ort.SessionOptions()
+            so.enable_cpu_mem_arena = False
+            so.enable_mem_pattern = False
+            super().__init__(path, so, *a, **k)
+
+    ort.InferenceSession = Lean
+
+
 def qdq(src: Path, out: Path, reader: Reader | None, cache: Path, act: str = "u16", big: bool = False,
-        fp16_names: list[str] | None = None, calibrate_only: bool = False, weights: str = "w8"):
+        fp16_names: list[str] | None = None, calibrate_only: bool = False, weights: str = "w8",
+        resize8: bool = False, fold: bool = False):
     """A16W8 (A8W8, A16W16) QDQ model for QNN HTP. Calibration ranges are cached in `cache` (JSON) and reused
     (they are activation ranges of the float model, so they don't depend on the weight type)."""
     from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
     from onnxruntime.quantization.execution_providers.qnn import get_qnn_qdq_config, qnn_preprocess_model
 
+    lean_sessions()
     out.parent.mkdir(parents=True, exist_ok=True)
     pre = out.with_name(out.stem + ".pre.onnx")
     t = time.time()
+    if fold:   # Resize sizes computed by Shape -> Concat: QNN takes such a Resize only as a float op (no fp16
+        # here: error 3110). ORT's basic optimizations fold them to constants first.
+        import onnxruntime as ort
+        folded = out.with_name(out.stem + ".fold.onnx")
+        so = ort.SessionOptions()
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+        so.optimized_model_filepath = str(folded)
+        ort.InferenceSession(str(src), so, providers=["CPUExecutionProvider"])
+        src = folded
     model = pre if qnn_preprocess_model(str(src), str(pre), fuse_layernorm=True, save_as_external_data=big,
                                         all_tensors_to_one_file=True,
                                         external_data_location=pre.name + ".data") else src
@@ -255,6 +286,9 @@ def qdq(src: Path, out: Path, reader: Reader | None, cache: Path, act: str = "u1
             overrides[n.input[1]] = [{"quant_type": QuantType.QUInt16}]
         if n.op_type == "LayerNormalization":   # QNN HTP LayerNorm takes a uint8 gamma only (int8: error 3110)
             overrides[n.input[1]] = [{"quant_type": QuantType.QUInt8}]
+        if n.op_type == "Resize" and resize8:   # v73 HTP: 16-bit ResizeBilinear (align_corners) -> error 3110
+            overrides[n.input[0]] = [{"quant_type": QuantType.QUInt8}]
+            overrides[n.output[0]] = [{"quant_type": QuantType.QUInt8}]
     a = QuantType.QUInt16 if act == "u16" else QuantType.QUInt8
     w = QuantType.QInt16 if weights == "w16" else QuantType.QInt8
     cfg = get_qnn_qdq_config(str(model), reader, activation_type=a, weight_type=w, per_channel=True,
@@ -271,7 +305,7 @@ def qdq(src: Path, out: Path, reader: Reader | None, cache: Path, act: str = "u1
                     op_types_to_quantize=cfg.op_types_to_quantize, nodes_to_exclude=cfg.nodes_to_exclude,
                     per_channel=cfg.per_channel, use_external_data_format=big, extra_options=extra,
                     calibration_cache_path=str(cache))
-    for f in (pre, Path(str(pre) + ".data")):
+    for f in (pre, Path(str(pre) + ".data"), out.with_name(out.stem + ".fold.onnx")):
         f.unlink(missing_ok=True)
     if fp16_names:
         fp16_io(out, fp16_names)
@@ -395,7 +429,7 @@ WEIGHTS = {"birefnet": "w16"}   # 8-bit weights: cut-out mask IoU 0.959 (min 0.7
 
 PHOTO_JOBS = {   # name: (fp32 source, output (relative to models/int8), input kind, calibration count)
     "realesrgan": (M / "phone" / "realesrgan_x4_256.onnx", "realesrgan_x4_256.onnx", "realesrgan", 48),
-    "birefnet": (M / "birefnet-general-lite-npu.onnx", "birefnet-general-lite-npu.onnx", "birefnet", 48),
+    "birefnet": (M / "birefnet-general-lite-npu.onnx", "birefnet-general-lite-npu.onnx", "birefnet", 24),
     "migan": (M / "eraser" / "migan_512.onnx", "eraser/migan_512.onnx", "migan", 48),
     "lowlight": (M / "restore" / "lowlight_curves_256.onnx", "restore_npu/lowlight_curves_256.onnx", "lowlight", 48),
     "nafnet": (M / "restore" / "nafnet_denoise_1024.onnx", "restore_npu/nafnet_denoise_1024.onnx", "nafnet", 16),
@@ -415,7 +449,7 @@ def photo_job(name: str, act: str, force: bool, folder: Path | None):
     inp = ort.InferenceSession(str(src), providers=["CPUExecutionProvider"]).get_inputs()[0].name
     files = photos("calib", folder)[:n]
     qdq(src, out, Reader(lambda: ({inp: x} for x in image_inputs(kind, files)), name), cache, act,
-        weights=WEIGHTS.get(name, "w8"))
+        weights=WEIGHTS.get(name, "w8"), fold=name == "birefnet")
 
 
 def family_job(fam: str, act: str, force: bool, limit: int):
