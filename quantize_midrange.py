@@ -235,6 +235,29 @@ class Reader:
         self.it, self.n = iter(self.make()), 0
 
 
+def unique_names(src: Path) -> Path:
+    """Copy of `src` (next to it, sharing its external data file) with every internal tensor renamed t_<name>_e (no name is then a prefix of another).
+    The torch exports name tensors val_<n>; the quantizer's opset 21 upgrade makes new val_<n> constants, and a clash
+    turned a Sigmoid output of the VAE into a 32-value constant (QDQ model: Mul 'Incompatible dimensions')."""
+    dst = src.with_name(src.stem + ".u.onnx")
+    if dst.exists():
+        return dst
+    m = onnx.load(str(src), load_external_data=False)
+    g = m.graph
+    keep = {v.name for v in g.input} | {v.name for v in g.output} | {""}
+    ren = {o: f"t_{o}_e" for n in g.node for o in n.output if o not in keep}
+    ren.update({t.name: f"t_{t.name}_e" for t in g.initializer if t.name not in keep})
+    for t in g.initializer:
+        t.name = ren.get(t.name, t.name)
+    for n in g.node:
+        n.input[:] = [ren.get(i, i) for i in n.input]
+        n.output[:] = [ren.get(o, o) for o in n.output]
+    for v in g.value_info:
+        v.name = ren.get(v.name, v.name)
+    onnx.save(m, str(dst))   # external_data entries keep pointing at src's .data file (same folder)
+    return dst
+
+
 def lean_sessions():
     """The calibrator's session (every tensor feeds a ReduceMin/Max) with ORT's CPU arena and memory patterns on
     peaked at 15-24 GB for the 1024 px models; without them it stays a few GB, at about the same speed."""
@@ -457,10 +480,13 @@ def family_job(fam: str, act: str, force: bool, limit: int):
     key = {"unet": "unet", "vae_enc": "vae_enc", "vae_dec": "vae_dec"}[fam]
 
     def src(size):
-        return unet_fp32(size) if fam == "unet" else M / "vae_npu" / f"{fam}_{size}.onnx"
+        if fam == "unet":
+            to_fp32(unet_src(size), unet_fp32(size))
+        return unique_names(unet_fp32(size) if fam == "unet" else M / "vae_npu" / f"{fam}_{size}.onnx")
 
     def out(size):
-        return OUT / ("unet_npu" if fam == "unet" else "vae_npu") / src(size).name
+        name = unet_src(size).name if fam == "unet" else f"{fam}_{size}.onnx"
+        return OUT / ("unet_npu" if fam == "unet" else "vae_npu") / name
 
     if all(out(s).exists() for s in CANVASES) and not force:
         print(f"have {fam} (all sizes)", flush=True)
