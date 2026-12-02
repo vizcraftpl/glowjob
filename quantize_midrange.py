@@ -460,7 +460,7 @@ WEIGHTS = {"birefnet": "w16"}   # 8-bit weights: cut-out mask IoU 0.959 (min 0.7
 
 PHOTO_JOBS = {   # name: (fp32 source, output (relative to models/int8), input kind, calibration count)
     "realesrgan": (M / "phone" / "realesrgan_x4_256.onnx", "realesrgan_x4_256.onnx", "realesrgan", 48),
-    "birefnet": (M / "birefnet-general-lite-npu.onnx", "birefnet-general-lite-npu.onnx", "birefnet", 24),
+    "birefnet": (M / "birefnet-general-lite-npu.onnx", "birefnet-general-lite-npu.onnx", "birefnet", 48),
     "migan": (M / "eraser" / "migan_512.onnx", "eraser/migan_512.onnx", "migan", 48),
     "lowlight": (M / "restore" / "lowlight_curves_256.onnx", "restore_npu/lowlight_curves_256.onnx", "lowlight", 48),
     "nafnet": (M / "restore" / "nafnet_denoise_1024.onnx", "restore_npu/nafnet_denoise_1024.onnx", "nafnet", 16),

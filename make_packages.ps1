@@ -50,8 +50,11 @@ function Link($src, $dst) {
 # chips with complete NPU programs
 $chips = @()
 foreach ($d in Get-ChildItem (Join-Path $m "phone_npu") -Directory) {
-    $units = Get-ChildItem $d.FullName -Recurse -File -Filter "unet_*.npu_ctx.onnx"   # 4 sizes (one shared .bin)
-    if ($units.Count -ge 4) { $chips += $d.Name } else { Write-Host "$($d.Name): NPU programs incomplete ($($units.Count)/4 UNets) - left out" }
+    # Detail 512 UNets required (portrait + landscape); Detail 768 (_b1) is optional: int8 chips (SM7750) have none,
+    # and the app then uses the 512 canvas for Detail 768
+    $units = Get-ChildItem $d.FullName -Recurse -File -Filter "unet_*.npu_ctx.onnx"   # one shared .bin
+    $has512 = ($units | Where-Object { $_.Name -in "unet_384x512.npu_ctx.onnx", "unet_512x384.npu_ctx.onnx" }).Count -eq 2
+    if ($has512) { $chips += $d.Name } else { Write-Host "$($d.Name): NPU programs incomplete (no Detail 512 UNets) - left out" }
 }
 $withCpu = $true
 if ($Only) {
